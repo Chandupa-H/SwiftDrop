@@ -28,6 +28,7 @@ from app.modules.merchants.schemas import (
 from app.modules.merchants.repository import MerchantRepository
 from app.modules.users.models import User, UserRole
 from app.modules.users.repository import UserRepository
+from app.modules.webhooks import service as webhooks
 
 logger = logging.getLogger(__name__)
 
@@ -64,23 +65,6 @@ _MOCK_MERCHANTS: Dict[int, Dict[str, Any]] = {
 }
 
 _MOCK_ORDERS: List[Dict[str, Any]] = []
-
-_MOCK_WEBHOOK_CONFIG: Dict[str, Any] = {
-    "target_url": "https://example.com/api/webhooks",
-    "secret_key": "whsec_live_default_key_98f42d1e07b8",
-    "is_active": True,
-    "subscribed_events": [
-        "order.created",
-        "order.picked_up",
-        "order.in_transit",
-        "order.out_for_delivery",
-        "order.delivered",
-        "order.failed",
-    ],
-}
-
-_MOCK_WEBHOOK_LOGS: List[Dict[str, Any]] = []
-
 
 class MerchantService:
     def __init__(
@@ -283,10 +267,10 @@ class MerchantService:
         # If DB session is provided, attempt to persist to DB
         if session and self.repository:
             try:
-                user_repo = UserRepository(session)
-                existing_user = await user_repo.get_by_email(payload.email)
-                if existing_user:
-                    raise ValueError(f"An account with email '{payload.email}' already exists.")
+                existing_user = await session.scalar(select(User).where(
+                    func.lower(User.email) == payload.email.lower()).with_for_update())
+                if existing_user and (existing_user.role != UserRole.UNASSIGNED or not existing_user.is_active):
+                    raise ValueError("This account already has a role or is suspended.")
 
                 existing_reg = await self.repository.get_by_registration_number(payload.registration_number)
                 if existing_reg:
@@ -304,7 +288,14 @@ class MerchantService:
                     role=UserRole.MERCHANT,
                     is_active=False,
                 )
-                session.add(user)
+                if existing_user:
+                    user = existing_user
+                    user.full_name = payload.full_name
+                    user.contact_phone = payload.direct_phone or payload.contact_phone
+                    user.role = UserRole.MERCHANT
+                    user.is_active = False
+                else:
+                    session.add(user)
                 await session.flush()
 
                 db_merchant = Merchant(
@@ -320,12 +311,10 @@ class MerchantService:
                 session.add(db_merchant)
                 await session.flush()
                 await session.refresh(db_merchant)
-                new_id = db_merchant.id
-                merchant_code = f"MER-{new_id:06d}"
-            except ValueError:
+                return self._format_merchant_dict(db_merchant)
+            except Exception:
+                await session.rollback()
                 raise
-            except Exception as exc:
-                logger.warning("DB registration write skipped, persisting in memory: %s", exc)
 
         # Record in memory store
         record = {
@@ -607,16 +596,14 @@ class MerchantService:
                     current_location_type=CurrentLocationType.SENDER,
                 )
                 self.repository.session.add(db_parcel)
+                await webhooks.queue_event(self.repository.session, db_parcel, "order.created")
                 await self.repository.session.commit()
                 await self.repository.session.refresh(db_parcel)
                 order_id = str(db_parcel.id)
                 logger.info("Parcel %s persisted to DB with id=%s, merchant_id=%s", tracking_number, db_parcel.id, numeric_merchant_id)
-            except Exception as exc:
-                logger.warning("DB parcel creation failed, persisting in memory: %s", exc)
-                try:
-                    await self.repository.session.rollback()
-                except Exception:
-                    pass
+            except Exception:
+                await self.repository.session.rollback()
+                raise
 
         order_dict: Dict[str, Any] = {
             "id": order_id,
@@ -639,22 +626,8 @@ class MerchantService:
             "courier_phone": None,
         }
 
-        # Prepend to in-memory orders
-        _MOCK_ORDERS.insert(0, order_dict)
-
-        # Trigger order.created webhook event
-        if "order.created" in _MOCK_WEBHOOK_CONFIG.get("subscribed_events", []):
-            log_id = f"wh-log-{random.randint(100, 999)}"
-            _MOCK_WEBHOOK_LOGS.insert(0, {
-                "id": log_id,
-                "event": "order.created",
-                "tracking_number": tracking_number,
-                "status": 200,
-                "status_text": "OK",
-                "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                "duration_ms": random.randint(40, 80),
-                "payload_summary": f'{{"event":"order.created","tracking_number":"{tracking_number}","cod_amount":{order_dict["cod_amount"]}}}',
-            })
+        if not self.repository:
+            _MOCK_ORDERS.insert(0, order_dict)
 
         logger.info("New merchant order created: %s (%s)", tracking_number, payload.recipient_name)
         return MerchantOrderResponse(**order_dict)
@@ -664,7 +637,7 @@ class MerchantService:
         order_id_or_tracking: str,
         payload: MerchantOrderStatusUpdate,
     ) -> Optional[MerchantOrderResponse]:
-        """Update order status and log webhook event."""
+        """Update a local demo order. Persisted parcel status belongs to delivery operations."""
         q = order_id_or_tracking.strip().lower()
         target: Optional[Dict[str, Any]] = None
         for o in _MOCK_ORDERS:
@@ -682,20 +655,6 @@ class MerchantService:
             target["courier_name"] = payload.courier_name
         if payload.courier_phone:
             target["courier_phone"] = payload.courier_phone
-
-        # Trigger webhook if event is subscribed
-        event_name = f"order.{payload.status}"
-        if event_name in _MOCK_WEBHOOK_CONFIG.get("subscribed_events", []):
-            _MOCK_WEBHOOK_LOGS.insert(0, {
-                "id": f"wh-log-{random.randint(100, 999)}",
-                "event": event_name,
-                "tracking_number": target["tracking_number"],
-                "status": 200,
-                "status_text": "OK",
-                "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                "duration_ms": random.randint(45, 90),
-                "payload_summary": f'{{"event":"{event_name}","tracking_number":"{target["tracking_number"]}","status":"{payload.status}"}}',
-            })
 
         return MerchantOrderResponse(**target)
 
@@ -735,7 +694,10 @@ class MerchantService:
         orders_resp = await self.get_orders(merchant_id=merchant_id, limit=6)
         recent_orders = orders_resp if orders_resp else [MerchantOrderResponse(**o) for o in _MOCK_ORDERS[:6]]
         credentials = await self.get_credentials(merchant_id)
-        webhook_config = await self.get_webhook_config(merchant_id)
+        config = None
+        if self.repository and self.repository.session and merchant:
+            config = await webhooks.get_config(self.repository.session, merchant["id"])
+        webhook_config = WebhookConfigResponse(**webhooks.config_view(config))
 
         m_code = merchant.get("merchant_code", "") if merchant else ""
         b_name = merchant.get("business_name", "") if merchant else ""
@@ -788,70 +750,3 @@ class MerchantService:
             merchant["live_key"] = new_token
         logger.info("API key regenerated for %s: %s", merchant.get("business_name"), key_type)
         return await self.get_credentials(merchant_id)
-
-    # ------------------------------------------------------------------
-    # Webhooks & Delivery Logs
-    # ------------------------------------------------------------------
-
-    async def get_webhook_config(self, merchant_id: str = "me") -> WebhookConfigResponse:
-        return WebhookConfigResponse(
-            target_url=_MOCK_WEBHOOK_CONFIG["target_url"],
-            secret_key=_MOCK_WEBHOOK_CONFIG["secret_key"],
-            is_active=_MOCK_WEBHOOK_CONFIG["is_active"],
-            subscribed_events=list(_MOCK_WEBHOOK_CONFIG["subscribed_events"]),
-        )
-
-    async def update_webhook_config(
-        self,
-        merchant_id: str = "me",
-        payload: Optional[WebhookConfigUpdate] = None,
-    ) -> WebhookConfigResponse:
-        if payload:
-            if payload.target_url is not None:
-                _MOCK_WEBHOOK_CONFIG["target_url"] = payload.target_url
-            if payload.secret_key is not None:
-                _MOCK_WEBHOOK_CONFIG["secret_key"] = payload.secret_key
-            if payload.is_active is not None:
-                _MOCK_WEBHOOK_CONFIG["is_active"] = payload.is_active
-            if payload.subscribed_events is not None:
-                _MOCK_WEBHOOK_CONFIG["subscribed_events"] = payload.subscribed_events
-        return await self.get_webhook_config(merchant_id)
-
-    async def send_test_webhook(
-        self,
-        merchant_id: str = "me",
-        event_type: str = "order.in_transit",
-        tracking_number: Optional[str] = None,
-    ) -> WebhookTestResponse:
-        """Simulate sending a signed webhook POST ping and record delivery log."""
-        trk = tracking_number or "ND-LK-890216"
-        log_id = f"wh-test-{int(datetime.now().timestamp() * 1000)}"
-        duration = random.randint(45, 85)
-        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
-        # Generate payload & signature simulation
-        payload_summary = f'{{"event":"{event_type}","tracking_number":"{trk}","hub":"Central Colombo","timestamp":"{now_str}"}}'
-
-        new_log = {
-            "id": log_id,
-            "event": event_type,
-            "tracking_number": trk,
-            "status": 200,
-            "status_text": "OK",
-            "timestamp": now_str,
-            "duration_ms": duration,
-            "payload_summary": payload_summary,
-        }
-        _MOCK_WEBHOOK_LOGS.insert(0, new_log)
-
-        return WebhookTestResponse(
-            log=WebhookDeliveryLogResponse(**new_log),
-            message=f"Webhook delivered successfully to {_MOCK_WEBHOOK_CONFIG['target_url']} with HTTP 200 OK ({duration}ms)",
-        )
-
-    async def get_webhook_logs(
-        self,
-        merchant_id: str = "me",
-        limit: int = 50,
-    ) -> List[WebhookDeliveryLogResponse]:
-        return [WebhookDeliveryLogResponse(**l) for l in _MOCK_WEBHOOK_LOGS[:limit]]

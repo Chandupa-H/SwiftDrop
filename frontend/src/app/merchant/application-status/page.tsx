@@ -61,7 +61,11 @@ function ApplicationStatusContent() {
     setIsLoading(true);
     setServerError(null);
     try {
-      const data = await apiClient.getMerchantStatus(targetId);
+      const data = await apiClient.getMerchantStatusMe();
+      if (data.merchant_id !== targetId) {
+        setServerError("This application reference does not match your account.");
+        return;
+      }
       setStatusData(data);
       if (data && typeof window !== "undefined") {
         try {
@@ -109,21 +113,10 @@ function ApplicationStatusContent() {
       }
     }
 
-    // Check localStorage fallback
-    if (typeof window !== "undefined") {
-      try {
-        const saved = localStorage.getItem("nexdrop_merchant_application");
-        if (saved) {
-          const parsedSaved = JSON.parse(saved);
-          if (parsedSaved?.merchant_id) {
-            setMerchantId(String(parsedSaved.merchant_id));
-            fetchStatus(parsedSaved.merchant_id);
-          }
-        }
-      } catch {
-        // ignore storage parse errors
-      }
-    }
+    apiClient.getMerchantStatusMe().then(data => {
+      setMerchantId(String(data.merchant_id));
+      setStatusData(data);
+    }).catch(() => setServerError("Could not load your application."));
   }, [idFromQuery, fetchStatus]);
 
   const handleManualCheck = () => {

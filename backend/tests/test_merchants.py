@@ -135,27 +135,12 @@ def test_merchant_service_credentials_and_regeneration():
     assert updated.live_key != creds.live_key
 
 
-def test_merchant_service_webhooks_and_test_ping():
-    """Verify webhook config, update, test ping, and log generation."""
-    service = MerchantService()
-    config = run_coro(service.get_webhook_config("me"))
-    assert "https://" in config.target_url
-
-    updated_config = run_coro(
-        service.update_webhook_config(
-            "me",
-            WebhookConfigUpdate(targetUrl="https://example.com/api/webhooks"),
-        )
-    )
-    assert updated_config.target_url == "https://example.com/api/webhooks"
-
-    ping_result = run_coro(service.send_test_webhook("me", "order.delivered"))
-    assert ping_result.log.status == 200
-    assert ping_result.log.event == "order.delivered"
-
-    logs = run_coro(service.get_webhook_logs("me"))
-    assert len(logs) > 0
-    assert logs[0].event == "order.delivered"
+def test_unconfigured_portal_shows_inactive_webhook():
+    from app.modules.webhooks.service import config_view
+    config = config_view(None)
+    assert not config["is_active"]
+    assert config["target_url"] == ""
+    assert config["secret_key"] == ""
 
 
 def test_merchant_registration_and_status_flow():

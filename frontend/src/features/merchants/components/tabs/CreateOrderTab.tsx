@@ -193,32 +193,11 @@ export function CreateOrderTab({ merchantId, onOrderCreated, onCancel }: CreateO
         special_instructions: specialInstructions.trim() || undefined,
       });
 
-      setIsSubmitting(false);
       onOrderCreated(created);
-    } catch {
-      // Fallback optimistic creation if backend is offline
-      const randomSuffix = Math.floor(100000 + Math.random() * 900000);
-      const trackingNumber = `ND-LK-${randomSuffix}`;
-
-      const fallbackOrder: MerchantOrder = {
-        id: `ord-${Date.now()}`,
-        trackingNumber,
-        recipientName: recipientName.trim(),
-        recipientPhone: recipientPhone.trim(),
-        deliveryAddress: deliveryAddress.trim(),
-        deliveryCity,
-        status: "created",
-        weightKg: Number(weightKg) || 1.0,
-        dimensions: formattedDimensions,
-        codAmount: isCod ? Number(codAmount) || 0 : 0,
-        isPrepaid: !isCod,
-        estimatedDelivery: "Pending Courier Pickup",
-        createdAt: new Date().toISOString(),
-        specialInstructions: specialInstructions.trim() || undefined,
-      };
-
+    } catch (error) {
+      setSubmitError(error instanceof Error ? error.message : "Could not create this delivery.");
+    } finally {
       setIsSubmitting(false);
-      onOrderCreated(fallbackOrder);
     }
   };
 

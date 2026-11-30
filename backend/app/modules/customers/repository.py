@@ -2,6 +2,7 @@ from typing import Optional, List, Dict, Any, Tuple
 from datetime import datetime, timedelta, timezone
 from sqlalchemy import select, func, update, delete, desc, and_
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.modules.webhooks.service import change_status
 from app.modules.customers.models import Customer, CustomerAddress
 from app.modules.parcels.models import Parcel, ParcelStatus
 from app.modules.users.models import User
@@ -363,12 +364,13 @@ class CustomerRepository:
         return parcel
 
     async def cancel_parcel(self, tracking_number: str) -> Optional[Parcel]:
-        parcel = await self.get_parcel_by_tracking(tracking_number)
+        parcel = await self.session.scalar(select(Parcel).where(Parcel.tracking_number == tracking_number)
+                                           .with_for_update().execution_options(populate_existing=True))
         if not parcel:
             return None
         if parcel.status != ParcelStatus.PENDING:
             return None
-        parcel.status = ParcelStatus.CANCELLED
+        await change_status(self.session, parcel, ParcelStatus.CANCELLED)
         await self.session.flush()
         await self.session.refresh(parcel)
         return parcel

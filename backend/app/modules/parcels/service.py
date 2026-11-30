@@ -1,5 +1,6 @@
 from typing import Optional, List
 import uuid
+from app.modules.webhooks.service import change_status
 from app.modules.parcels.models import Parcel, ParcelStatus
 from app.modules.parcels.schemas import ParcelCreate, ParcelStatusUpdate
 from app.modules.parcels.repository import ParcelRepository
@@ -41,10 +42,10 @@ class ParcelService:
         return await self.repository.create(parcel)
 
     async def update_status(self, parcel_id: int, payload: ParcelStatusUpdate) -> Optional[Parcel]:
-        parcel = await self.repository.get_by_id(parcel_id)
+        parcel = await self.repository.get_by_id(parcel_id, for_update=True)
         if not parcel:
             return None
-        parcel.status = payload.status
+        await change_status(self.repository.session, parcel, payload.status)
         if payload.current_location_type is not None:
             parcel.current_location_type = payload.current_location_type
         if payload.current_warehouse_id is not None:

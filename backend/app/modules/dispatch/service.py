@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 from typing import Optional, List, Dict, Any, Tuple
 from fastapi import HTTPException, status
+from app.modules.webhooks.service import change_status
 from app.modules.dispatch.models import DispatchAssignment, DispatchStatus
 from app.modules.dispatch.schemas import (
     DispatchCreate,
@@ -172,7 +173,7 @@ class DispatchService:
         Warehouse dispatch: record parcel receipt into a warehouse hub.
         Updates parcel location/method and publishes WarehouseParcelReceived event.
         """
-        parcel = await self.repository.get_parcel(payload.parcel_id)
+        parcel = await self.repository.get_parcel(payload.parcel_id, for_update=True)
         if not parcel:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -201,7 +202,7 @@ class DispatchService:
         parcel.delivery_method = DeliveryMethod.VIA_WAREHOUSE
         parcel.current_location_type = CurrentLocationType.WAREHOUSE
         parcel.current_warehouse_id = payload.warehouse_id
-        parcel.status = ParcelStatus.IN_TRANSIT
+        await change_status(self.repository.session, parcel, ParcelStatus.IN_TRANSIT)
 
         if self.repository.session:
             await self.repository.session.flush()
@@ -232,7 +233,7 @@ class DispatchService:
         """
         Warehouse dispatch: Handover parcel from warehouse to delivery courier for last-mile delivery.
         """
-        parcel = await self.repository.get_parcel(payload.parcel_id)
+        parcel = await self.repository.get_parcel(payload.parcel_id, for_update=True)
         if not parcel:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -258,7 +259,7 @@ class DispatchService:
 
         # Update parcel state
         parcel.current_location_type = CurrentLocationType.COURIER
-        parcel.status = ParcelStatus.OUT_FOR_DELIVERY
+        await change_status(self.repository.session, parcel, ParcelStatus.OUT_FOR_DELIVERY)
 
         if self.repository.session:
             await self.repository.session.flush()

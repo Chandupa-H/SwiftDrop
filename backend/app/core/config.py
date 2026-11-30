@@ -35,6 +35,8 @@ class Settings(BaseSettings):
     SUPABASE_SERVICE_ROLE_KEY: Optional[str] = None
     SUPABASE_JWT_SECRET: Optional[str] = None
 
+    WEBHOOK_ENCRYPTION_KEY: Optional[str] = None
+
     # Cloudinary credentials are read by the backend only.
     CLOUDINARY_CLOUD_NAME: Optional[str] = None
     CLOUDINARY_API_KEY: Optional[str] = None

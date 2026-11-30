@@ -2,6 +2,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import Optional, List
 from zoneinfo import ZoneInfo
 from fastapi import HTTPException, status as http_status
+from app.modules.webhooks.service import change_status
 from app.modules.couriers.models import Courier
 from app.modules.couriers.schemas import (
     CourierCreate,
@@ -225,7 +226,9 @@ class CourierService:
                 status_code=http_status.HTTP_409_CONFLICT,
                 detail=f"Invalid transition from '{parcel.status.value}' to '{next_status.value}'",
             )
-        parcel.status = next_status
+        await change_status(self.repository.session, parcel, next_status,
+                            failed=next_status == ParcelStatus.CANCELLED and bool(failure_reason),
+                            failure_reason=failure_reason)
         if failure_reason is not None:
             parcel.failure_reason = failure_reason
 

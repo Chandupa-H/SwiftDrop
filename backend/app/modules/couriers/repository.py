@@ -6,6 +6,7 @@ from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.webhooks.service import change_status
 from app.modules.customers.models import Customer
 from app.modules.couriers.models import Courier, CourierLocation
 from app.modules.dispatch.models import DispatchAssignment, DispatchStatus
@@ -369,7 +370,7 @@ class CourierRepository:
         parcel = await self.get_assigned_parcel_for_update(courier_id, delivery_id)
         if parcel is None:
             return None
-        parcel.status = new_status
+        await change_status(self.session, parcel, new_status)
         await self.session.flush()
         return parcel
 

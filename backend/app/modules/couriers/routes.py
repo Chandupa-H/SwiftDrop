@@ -16,6 +16,7 @@ from fastapi import (
 )
 from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.modules.webhooks.service import change_status
 from app.db.session import get_db
 from app.core.config import settings
 from app.modules.dispatch.models import DispatchAssignment, DispatchStatus
@@ -1062,8 +1063,10 @@ async def submit_successful_delivery(
     session: AsyncSession = Depends(get_db),
 ) -> ParcelDetailResponse:
     """Mark a parcel as delivered. The parcel must be assigned to the authenticated courier."""
+    if not payload.confirmed:
+        raise HTTPException(422, "Confirm the delivery result before submitting it.")
     repo = CourierRepository(session)
-    parcel = await repo.get_parcel_by_tracking(tracking_id)
+    parcel = await repo.get_parcel_by_tracking_for_update(tracking_id)
     if not parcel:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Parcel not found.")
     assignment_res = await session.execute(
@@ -1098,14 +1101,8 @@ async def submit_successful_delivery(
             status_code=status.HTTP_409_CONFLICT,
             detail="Upload a delivery proof before confirming delivery.",
         )
-    await session.execute(
-        update(Parcel)
-        .where(Parcel.id == parcel.id)
-        .values(
-            status=ParcelStatus.DELIVERED,
-            delivery_recipient_name=payload.recipient_name,
-        )
-    )
+    await change_status(session, parcel, ParcelStatus.DELIVERED)
+    parcel.delivery_recipient_name = payload.recipient_name
     history_entry = ParcelStatusHistory(
         parcel_id=parcel.id,
         status=ParcelStatus.DELIVERED,
@@ -1141,8 +1138,10 @@ async def submit_failed_delivery(
     session: AsyncSession = Depends(get_db),
 ) -> ParcelDetailResponse:
     """Mark a parcel delivery as failed. Parcel must be assigned to the authenticated courier."""
+    if not payload.confirmed:
+        raise HTTPException(422, "Confirm the delivery result before submitting it.")
     repo = CourierRepository(session)
-    parcel = await repo.get_parcel_by_tracking(tracking_id)
+    parcel = await repo.get_parcel_by_tracking_for_update(tracking_id)
     if not parcel:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Parcel not found.")
     assignment_res = await session.execute(
@@ -1161,12 +1160,8 @@ async def submit_failed_delivery(
         )
     failure_reason = getattr(payload, "failure_reason", "other")
     note = getattr(payload, "note", None)
-    await session.execute(
-        update(Parcel).where(Parcel.id == parcel.id).values(
-            status=ParcelStatus.CANCELLED,
-            failure_reason=failure_reason,
-        )
-    )
+    parcel.failure_reason = failure_reason
+    await change_status(session, parcel, ParcelStatus.CANCELLED, failed=True, failure_reason=failure_reason)
     history_entry = ParcelStatusHistory(
         parcel_id=parcel.id,
         status=ParcelStatus.CANCELLED,
@@ -1200,7 +1195,7 @@ async def update_parcel_status(
     Courier identity comes exclusively from the validated token.
     """
     repo = CourierRepository(session)
-    parcel = await repo.get_parcel_by_tracking(tracking_id)
+    parcel = await repo.get_parcel_by_tracking_for_update(tracking_id)
     if not parcel:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Parcel not found.")
     # Verify the parcel belongs to this courier
@@ -1228,9 +1223,8 @@ async def update_parcel_status(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Cannot transition from {parcel.status.value} to {new_status.value}.",
         )
-    await session.execute(
-        update(Parcel).where(Parcel.id == parcel.id).values(status=new_status)
-    )
+    await change_status(session, parcel, new_status, failed=new_status == ParcelStatus.CANCELLED and bool(payload.failure_reason),
+                        failure_reason=payload.failure_reason)
     history_entry = ParcelStatusHistory(
         parcel_id=parcel.id,
         status=new_status,

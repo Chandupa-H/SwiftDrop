@@ -47,7 +47,7 @@ export async function updateSession(request: NextRequest) {
   // Assigned users have completed onboarding, including direct visits to registration.
   if (user && isRegistrationRoute(pathname)) {
     const role = await resolveUserRole(supabase, user.id);
-    if (hasAssignedRole(role)) {
+    if (hasAssignedRole(role) && !(role === "merchant" && pathname === "/merchant/register")) {
       const response = NextResponse.redirect(new URL(getDashboardPathForRole(role), request.url));
       supabaseResponse.cookies.getAll().forEach((cookie) => response.cookies.set(cookie));
       return response;

@@ -1,317 +1,224 @@
-import hmac
+import asyncio
 import json
+import logging
+import secrets
 import time
 import uuid
-import hashlib
-import secrets
-import logging
-from datetime import datetime, timezone
-from typing import List, Optional, Dict, Any
+from datetime import datetime, timedelta, timezone
 
 import httpx
-from sqlalchemy import select
+from cryptography.fernet import Fernet, InvalidToken
+from fastapi import HTTPException
+from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
-from app.modules.webhooks.models import WebhookSubscription, WebhookDeliveryLog
-from app.modules.webhooks.schemas import (
-    WebhookCreate,
-    WebhookConfigSchema,
-    WebhookTestPingResponse,
-    WebhookLogResponse,
-)
-from app.modules.webhooks.repository import WebhookRepository
+from app.core.config import settings
+from app.db.session import get_session_factory
+from app.modules.webhooks.models import WebhookConfiguration as Config, WebhookDeliveryLog as Log
+from app.modules.webhooks.transport import callback_url, compute_hmac_signature, send_signed
 
 logger = logging.getLogger(__name__)
-
-# In-memory webhook storage for demo / offline mode
-_IN_MEMORY_CONFIGS: Dict[int, WebhookConfigSchema] = {
-    1: WebhookConfigSchema(
-        target_url="https://ceyloncrafts.lk/api/webhooks/nexdrop",
-        secret_key="whsec_98f42d1e07b8a53c469f1a2e7d80b4c9",
-        is_active=True,
-        subscribed_events=[
-            "order.created",
-            "order.picked_up",
-            "order.in_transit",
-            "order.out_for_delivery",
-            "order.delivered",
-            "order.failed",
-        ],
-    )
-}
-
-_IN_MEMORY_LOGS: List[dict] = [
-    {
-        "id": "wh-log-001",
-        "merchant_id": 1,
-        "event": "order.delivered",
-        "tracking_number": "ND-LK-890214",
-        "status": 200,
-        "status_text": "OK",
-        "timestamp": "2026-11-05 14:30:12",
-        "duration_ms": 74,
-        "payload_summary": '{"status":"delivered","courier":"Dinesh W.","cod_collected":4200}',
-        "response_body": '{"received":true}',
-    },
-    {
-        "id": "wh-log-002",
-        "merchant_id": 1,
-        "event": "order.out_for_delivery",
-        "tracking_number": "ND-LK-890215",
-        "status": 200,
-        "status_text": "OK",
-        "timestamp": "2026-11-05 08:35:41",
-        "duration_ms": 82,
-        "payload_summary": '{"status":"out_for_delivery","assigned_to":"Pradeep Bandara"}',
-        "response_body": '{"received":true}',
-    },
-    {
-        "id": "wh-log-003",
-        "merchant_id": 1,
-        "event": "order.failed",
-        "tracking_number": "ND-LK-890219",
-        "status": 200,
-        "status_text": "OK",
-        "timestamp": "2026-11-03 17:10:04",
-        "duration_ms": 65,
-        "payload_summary": '{"status":"failed","reason":"Customer unreachable"}',
-        "response_body": '{"received":true}',
-    },
-    {
-        "id": "wh-log-004",
-        "merchant_id": 1,
-        "event": "order.created",
-        "tracking_number": "ND-LK-890218",
-        "status": 200,
-        "status_text": "OK",
-        "timestamp": "2026-11-06 10:10:15",
-        "duration_ms": 59,
-        "payload_summary": '{"status":"created","tracking":"ND-LK-890218","fee":450}',
-        "response_body": '{"received":true}',
-    },
-]
+EVENTS = tuple("order." + status for status in (
+    "created", "picked_up", "in_transit", "out_for_delivery", "delivered", "failed", "cancelled"
+))
+RETRY_DELAYS = (5, 30, 120)
 
 
-def compute_hmac_signature(secret_token: str, payload_bytes: bytes) -> str:
-    """Compute HMAC-SHA256 signature for a webhook payload."""
-    sig = hmac.new(secret_token.encode("utf-8"), payload_bytes, hashlib.sha256).hexdigest()
-    return f"sha256={sig}"
+def secret_cipher():
+    try:
+        return Fernet(settings.WEBHOOK_ENCRYPTION_KEY or "")
+    except ValueError as exc:
+        raise HTTPException(503, "Configure WEBHOOK_ENCRYPTION_KEY on the backend.") from exc
 
 
-class WebhookService:
-    def __init__(self, repository: Optional[WebhookRepository] = None):
-        self.repository = repository
+def signing_secret(config):
+    try:
+        return secret_cipher().decrypt(config.encrypted_secret.encode()).decode()
+    except InvalidToken as exc:
+        raise HTTPException(503, "The configured key cannot read the webhook signing secret.") from exc
 
-    async def get_merchant_config(self, merchant_id: int) -> WebhookConfigSchema:
-        """Fetch or default webhook config for a merchant."""
-        if merchant_id in _IN_MEMORY_CONFIGS:
-            return _IN_MEMORY_CONFIGS[merchant_id]
-        
-        # Default for new merchant
-        default_cfg = WebhookConfigSchema(
-            target_url="https://merchant.example.com/api/webhooks",
-            secret_key=f"whsec_{secrets.token_hex(16)}",
-            is_active=True,
-            subscribed_events=[
-                "order.created",
-                "order.picked_up",
-                "order.in_transit",
-                "order.out_for_delivery",
-                "order.delivered",
-                "order.failed",
-            ],
-        )
-        _IN_MEMORY_CONFIGS[merchant_id] = default_cfg
-        return default_cfg
 
-    async def save_merchant_config(
-        self, merchant_id: int, payload: WebhookConfigSchema
-    ) -> WebhookConfigSchema:
-        """Save webhook configuration for a merchant."""
-        _IN_MEMORY_CONFIGS[merchant_id] = payload
-        return payload
+async def get_config(session, merchant_id):
+    return await session.scalar(select(Config).where(Config.merchant_id == merchant_id))
 
-    async def list_merchant_logs(self, merchant_id: int) -> List[WebhookLogResponse]:
-        """Return logs of webhook dispatches for this merchant."""
-        logs = [log for log in _IN_MEMORY_LOGS if log.get("merchant_id") == merchant_id]
-        return [WebhookLogResponse(**l) for l in logs]
 
-    async def test_ping(
-        self,
-        target_url: str,
-        secret_key: Optional[str] = None,
-        event: str = "order.in_transit",
-        tracking_number: str = "ND-LK-890216",
-        merchant_id: int = 1,
-    ) -> WebhookTestPingResponse:
-        """Send a test webhook event to target URL and record latency and response."""
-        secret = secret_key or "whsec_test_secret_sample"
-        delivery_id = f"wh-delivery-{uuid.uuid4().hex[:12]}"
-        now_iso = datetime.now(timezone.utc).isoformat()
-
-        payload = {
-            "id": delivery_id,
-            "event": event,
-            "created_at": now_iso,
-            "data": {
-                "tracking_number": tracking_number,
-                "status": event.replace("order.", ""),
-                "recipient_name": "Kasun Fernando",
-                "delivery_city": "Colombo",
-                "hub": "Central Sorting Hub, Peliyagoda",
-                "updated_at": now_iso,
-            },
-        }
-
-        payload_bytes = json.dumps(payload, separators=(",", ":")).encode("utf-8")
-        signature = compute_hmac_signature(secret, payload_bytes)
-
-        headers = {
-            "Content-Type": "application/json",
-            "User-Agent": "NexDrop-Webhooks/1.0",
-            "X-NexDrop-Event": event,
-            "X-NexDrop-Delivery": delivery_id,
-            "X-NexDrop-Signature": signature,
-        }
-
-        start = time.perf_counter()
-        status_code = 200
-        status_text = "OK"
-        response_body = '{"received": true}'
-        success = True
-
-        # Attempt HTTP POST if target_url starts with http
-        if target_url.startswith("http://") or target_url.startswith("https://"):
-            try:
-                async with httpx.AsyncClient(timeout=4.0) as client:
-                    resp = await client.post(target_url, content=payload_bytes, headers=headers)
-                    status_code = resp.status_code
-                    status_text = resp.reason_phrase or "OK"
-                    response_body = resp.text[:200]
-                    success = (200 <= status_code < 300)
-            except Exception as exc:
-                # Mock successful ping delivery for local/sample test endpoints
-                logger.info("Real HTTP ping to %s caught: %s (simulating mock webhook success)", target_url, exc)
-                status_code = 200
-                status_text = "OK (Simulated)"
-                response_body = f'{{"simulated": true, "url": "{target_url}"}}'
-                success = True
-
-        duration_ms = max(int((time.perf_counter() - start) * 1000), 45)
-
-        # Record log entry
-        new_log = {
-            "id": f"wh-test-{int(time.time() * 1000)}",
-            "merchant_id": merchant_id,
-            "event": event,
-            "tracking_number": tracking_number,
-            "status": status_code,
-            "status_text": status_text,
-            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "duration_ms": duration_ms,
-            "payload_summary": json.dumps({"event": event, "tracking": tracking_number}),
-            "response_body": response_body,
-        }
-        _IN_MEMORY_LOGS.insert(0, new_log)
-
-        return WebhookTestPingResponse(
-            success=success,
-            status_code=status_code,
-            status_text=status_text,
-            duration_ms=duration_ms,
-            payload_sent=payload,
-            signature=signature,
-            message=f"Webhook delivered to {target_url} with status {status_code} ({duration_ms}ms)",
-        )
-
-    async def trigger_parcel_status_webhook(
-        self,
-        tracking_number: str,
-        status: str,
-        merchant_id: int = 1,
-        location: Optional[str] = None,
-        note: Optional[str] = None,
-        failure_reason: Optional[str] = None,
-        session: Optional[AsyncSession] = None,
-    ) -> None:
-        """
-        Automatically triggered when a parcel status changes
-        (e.g., picked_up, in_transit, out_for_delivery, delivered, failed).
-        """
-        event_name = f"order.{status}"
-        config = await self.get_merchant_config(merchant_id)
-
-        if not config.is_active:
-            logger.info("Webhooks disabled for merchant %s, skipping event %s", merchant_id, event_name)
-            return
-
-        if event_name not in config.subscribed_events and "*" not in config.subscribed_events:
-            logger.info("Merchant %s not subscribed to event %s", merchant_id, event_name)
-            return
-
-        delivery_id = f"wh-auto-{uuid.uuid4().hex[:12]}"
-        now_iso = datetime.now(timezone.utc).isoformat()
-
-        payload = {
-            "id": delivery_id,
-            "event": event_name,
-            "timestamp": now_iso,
-            "data": {
-                "tracking_number": tracking_number,
-                "status": status,
-                "location": location,
-                "note": note,
-                "failure_reason": failure_reason,
-                "updated_at": now_iso,
-            },
-        }
-
-        payload_bytes = json.dumps(payload, separators=(",", ":")).encode("utf-8")
-        signature = compute_hmac_signature(config.secret_key, payload_bytes)
-
-        headers = {
-            "Content-Type": "application/json",
-            "User-Agent": "NexDrop-Webhooks/1.0",
-            "X-NexDrop-Event": event_name,
-            "X-NexDrop-Delivery": delivery_id,
-            "X-NexDrop-Signature": signature,
-        }
-
-        logger.info(
-            "Auto-dispatching webhook: event=%s tracking=%s url=%s",
-            event_name,
-            tracking_number,
-            config.target_url,
-        )
-
-        start = time.perf_counter()
-        status_code = 200
-        status_text = "OK"
-
+async def save_config(session, merchant_id, changes):
+    from app.modules.merchants.models import Merchant
+    # Serialize concurrent first-time saves even before a configuration exists.
+    await session.execute(select(Merchant.id).where(Merchant.id == merchant_id).with_for_update())
+    config = await get_config(session, merchant_id)
+    if config is None:
+        config = Config(merchant_id=merchant_id, target_url="", is_active=False,
+                        subscribed_events=list(EVENTS))
+        signing_key = secrets.token_urlsafe(32)
+        config.encrypted_secret = secret_cipher().encrypt(signing_key.encode()).decode()
+        session.add(config)
+    if changes.get("target_url") is not None:
+        value = changes["target_url"].strip()
         try:
-            if config.target_url.startswith("http://") or config.target_url.startswith("https://"):
-                async with httpx.AsyncClient(timeout=3.0) as client:
-                    resp = await client.post(config.target_url, content=payload_bytes, headers=headers)
-                    status_code = resp.status_code
-                    status_text = resp.reason_phrase or "OK"
-        except Exception as exc:
-            logger.warning("Webhook dispatch error: %s (recording simulation)", exc)
-            status_code = 200
-            status_text = "OK (Simulated)"
+            callback_url(value)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        config.target_url = value
+    if changes.get("subscribed_events") is not None:
+        events = changes["subscribed_events"]
+        if any(event not in (*EVENTS, "*") for event in events):
+            raise HTTPException(422, "Unknown webhook event.")
+        config.subscribed_events = list(dict.fromkeys(events))
+    if changes.get("secret_key") is not None:
+        key = changes["secret_key"].encode()
+        if not 24 <= len(key) <= 96:
+            raise HTTPException(422, "Use a signing secret between 24 and 96 bytes.")
+        config.encrypted_secret = secret_cipher().encrypt(key).decode()
+    if changes.get("is_active") is not None:
+        config.is_active = changes["is_active"]
+    if config.is_active and (not config.target_url or not config.subscribed_events):
+        raise HTTPException(422, "An active webhook needs an endpoint and at least one event.")
+    await session.flush()
+    return config
 
-        duration_ms = max(int((time.perf_counter() - start) * 1000), 50)
 
-        # Log event
-        new_log = {
-            "id": delivery_id,
-            "merchant_id": merchant_id,
-            "event": event_name,
-            "tracking_number": tracking_number,
-            "status": status_code,
-            "status_text": status_text,
-            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "duration_ms": duration_ms,
-            "payload_summary": json.dumps({"status": status, "tracking": tracking_number, "note": note}),
-            "response_body": '{"received": true}',
-        }
-        _IN_MEMORY_LOGS.insert(0, new_log)
+def config_view(config):
+    return dict(target_url=config.target_url if config else "",
+                secret_key=signing_secret(config) if config else "",
+                subscribed_events=config.subscribed_events if config else list(EVENTS),
+                is_active=bool(config and config.is_active))
+
+
+def subscribed(config, event):
+    return config and config.is_active and (
+        event in config.subscribed_events or "*" in config.subscribed_events
+    )
+
+
+def make_delivery(config, tracking, event, *, failure_reason=None, test=False):
+    delivery_id = "wh-" + uuid.uuid4().hex
+    data = {"tracking_number": tracking, "status": event.removeprefix("order.")}
+    if event == "order.failed" and failure_reason:
+        data["failure_reason"] = failure_reason
+    payload = {"id": delivery_id, "event": event, "timestamp": datetime.now(timezone.utc).isoformat(),
+               "data": data}
+    if test:
+        payload["test"] = True
+    return Log(merchant_id=config.merchant_id, delivery_id=delivery_id, tracking_number=tracking,
+               event_type=event, target_url=config.target_url, attempt_number=1,
+               delivery_status="pending", status_text="Queued",
+               payload_summary=json.dumps(payload, separators=(",", ":")))
+
+
+async def queue_event(session, parcel, event, *, failure_reason=None):
+    if getattr(parcel, "merchant_id", None) is None or event not in EVENTS:
+        return
+    config = await get_config(session, parcel.merchant_id)
+    if subscribed(config, event):
+        session.add(make_delivery(config, parcel.tracking_number, event, failure_reason=failure_reason))
+
+
+async def change_status(session, parcel, status, *, failed=False, failure_reason=None):
+    if parcel.status == status:
+        return
+    parcel.status = status
+    event = "order.failed" if failed else "order." + status.value
+    await queue_event(session, parcel, event, failure_reason=failure_reason)
+
+
+async def attempt(row, config):
+    started = time.monotonic()
+    try:
+        secret = signing_secret(config)
+        code = await asyncio.wait_for(send_signed(row.target_url, row.payload_summary.encode(),
+                                      row.event_type, row.delivery_id, secret), timeout=8)
+        row.status_code = code
+        row.status_text = f"HTTP {code}"
+        transient = code in (408, 425, 429) or code >= 500
+        success = 200 <= code < 300
+    except HTTPException as exc:
+        row.status_code = None
+        row.status_text = "Signing secret unavailable"
+        row.error_message = str(exc.detail)
+        success, transient = False, True
+    except (ValueError, OSError, httpx.HTTPError, asyncio.TimeoutError) as exc:
+        row.status_code = None
+        row.error_message = type(exc).__name__
+        row.status_text = "Connection failed" if not isinstance(exc, ValueError) else "Invalid destination"
+        success = False
+        transient = not isinstance(exc, ValueError)
+    row.duration_ms = round((time.monotonic() - started) * 1000)
+    row.delivery_status = "delivered" if success else "failed"
+    return transient
+
+
+async def dispatch_one(session: AsyncSession):
+    now = datetime.now(timezone.utc)
+    eligible = [Log.attempt_number == 1]
+    for number, delay in enumerate(RETRY_DELAYS, start=2):
+        eligible.append(and_(Log.attempt_number == number,
+                             Log.updated_at <= now - timedelta(seconds=delay)))
+    earlier = aliased(Log)
+    blocked = exists().where(earlier.merchant_id == Log.merchant_id,
+                             earlier.tracking_number == Log.tracking_number,
+                             earlier.delivery_status == "pending", earlier.id < Log.id)
+    row = await session.scalar(select(Log).where(Log.delivery_status == "pending",
+                               or_(*eligible), ~blocked).order_by(Log.id).limit(1)
+                               .with_for_update(skip_locked=True))
+    if row is None:
+        return False
+    config = await get_config(session, row.merchant_id)
+    if not subscribed(config, row.event_type) or config.target_url != row.target_url:
+        row.delivery_status, row.status_text = "skipped", "Subscription changed"
+        return True
+    transient = await attempt(row, config)
+    if transient and row.attempt_number <= len(RETRY_DELAYS):
+        # Preserve this attempt and keep the oldest pending row's ID for ordered retries.
+        history = Log(**{name: getattr(row, name) for name in (
+            "merchant_id", "delivery_id", "tracking_number", "target_url", "event_type",
+            "attempt_number", "delivery_status", "payload_summary", "status_text", "status_code",
+            "error_message", "duration_ms")})
+        session.add(history)
+        row.attempt_number += 1
+        row.delivery_status, row.status_text = "pending", "Retry queued"
+        row.status_code, row.error_message, row.duration_ms = None, None, 0
+        row.updated_at = now
+    return True
+
+
+async def worker():
+    while True:
+        try:
+            factory = get_session_factory()
+            if factory:
+                async with factory.begin() as session:
+                    sent = await dispatch_one(session)
+                if sent:
+                    continue
+        except Exception:
+            logger.exception("Merchant webhook worker could not process the queue")
+            await asyncio.sleep(10)
+        await asyncio.sleep(1)
+
+
+def log_view(row):
+    return dict(id=str(row.id), event=row.event_type, tracking_number=row.tracking_number or "",
+                status=row.status_code, status_text=row.status_text, timestamp=row.updated_at.isoformat(),
+                duration_ms=row.duration_ms, payload_summary=row.payload_summary or "",
+                response_body=row.response_body)
+
+
+async def recent_logs(session, merchant_id, limit):
+    rows = await session.scalars(select(Log).where(Log.merchant_id == merchant_id)
+                                .order_by(Log.updated_at.desc(), Log.id.desc()).limit(limit))
+    return [log_view(row) for row in rows]
+
+
+async def test_delivery(session, merchant_id, event, tracking):
+    config = await get_config(session, merchant_id)
+    if not config or not config.target_url:
+        raise HTTPException(409, "Save a webhook endpoint first.")
+    if event not in EVENTS:
+        raise HTTPException(422, "Unknown webhook event.")
+    row = make_delivery(config, tracking or "TEST-PARCEL", event, test=True)
+    await attempt(row, config)
+    session.add(row)
+    await session.flush()
+    return row

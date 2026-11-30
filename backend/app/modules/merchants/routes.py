@@ -6,7 +6,7 @@ from typing import List, Optional
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, status, Query, Header
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, or_, func
+from sqlalchemy import select, or_, func, inspect
 
 from app.core.config import settings
 from app.db.session import get_db, get_optional_db
@@ -49,7 +49,8 @@ from app.modules.merchants.security import (
 )
 from app.modules.auth.dependencies import get_authenticated_merchant_profile, get_verified_token_claims
 from app.modules.users.models import User
-from app.modules.webhooks.service import WebhookService
+from app.modules.webhooks import service as webhooks
+from app.modules.webhooks.routes import owned_merchant_id
 
 router = APIRouter(prefix="/merchants", tags=["Merchants"])
 
@@ -142,17 +143,17 @@ _MERCHANT_DELIVERIES: List[dict] = [
 )
 async def register_merchant(
     payload: MerchantRegisterRequest,
-    session: Optional[AsyncSession] = Depends(get_optional_db),
+    session: AsyncSession = Depends(get_db),
+    claims: dict = Depends(get_verified_token_claims),
 ) -> MerchantRegistrationResponse:
-    repo = MerchantRepository(session) if session else None
-    service = MerchantService(repo)
+    email = claims["email"].strip().lower()
+    if payload.email.strip().lower() != email:
+        raise HTTPException(403, "Register with the signed-in account email.")
+    payload = payload.model_copy(update={"email": email})
+    service = MerchantService(MerchantRepository(session))
     try:
         merchant = await service.register_merchant(payload, session)
-        if session:
-            try:
-                await session.commit()
-            except Exception:
-                pass
+        await session.commit()
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -347,7 +348,7 @@ async def change_my_merchant_password(
 )
 async def get_my_merchant_status(
     claims: dict = Depends(get_verified_token_claims),
-    session: Optional[AsyncSession] = Depends(get_optional_db),
+    session: AsyncSession = Depends(get_db),
 ) -> MerchantStatusResponse:
     email = claims.get("email", "").strip().lower()
     if not email:
@@ -356,20 +357,18 @@ async def get_my_merchant_status(
             detail="Unable to determine email from token.",
         )
 
-    repo = MerchantRepository(session) if session else None
-    service = MerchantService(repo)
-
-    merchant = await service.get_merchant_by_identifier(email)
+    merchant = await session.scalar(select(Merchant).join(User, Merchant.user_id == User.id)
+                                    .where(func.lower(User.email) == email))
     if not merchant:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="No merchant application found for the authenticated account.",
         )
     return MerchantStatusResponse(
-        merchant_id=merchant["id"],
-        business_name=merchant["business_name"],
-        approval_status=merchant["approval_status"],
-        rejection_reason=merchant.get("rejection_reason"),
+        merchant_id=merchant.id,
+        business_name=merchant.business_name,
+        approval_status=merchant.approval_status,
+        rejection_reason=merchant.rejection_reason,
     )
 
 
@@ -412,10 +411,10 @@ async def get_merchant_status(
     description="Returns KPIs, recent orders, API credentials, and webhook config in a single call.",
 )
 async def get_dashboard_summary(
-    merchant_id: str = "me",
+    owner: int = Depends(owned_merchant_id),
     service: MerchantService = Depends(get_merchant_service),
 ) -> MerchantDashboardSummaryResponse:
-    return await service.get_dashboard_summary(merchant_id)
+    return await service.get_dashboard_summary(str(owner))
 
 
 @router.get(
@@ -467,10 +466,10 @@ async def list_merchant_orders(
 )
 async def create_merchant_order(
     payload: MerchantOrderCreate,
-    merchant_id: str = "me",
+    owner: int = Depends(owned_merchant_id),
     service: MerchantService = Depends(get_merchant_service),
 ) -> MerchantOrderResponse:
-    return await service.create_order(merchant_id=merchant_id, payload=payload)
+    return await service.create_order(merchant_id=str(owner), payload=payload)
 
 
 @router.get(
@@ -677,31 +676,31 @@ async def create_delivery_via_api(
     tracking_number = f"ND-LK-{secrets.randbelow(900000) + 100000}"
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-    if session:
-        try:
-            db_parcel = Parcel(
-                tracking_number=tracking_number,
-                sender_id=merchant.user_id or merchant.id,
-                merchant_id=merchant.id,
-                recipient_name=payload.recipient_name.strip(),
-                recipient_phone=payload.recipient_phone.strip(),
-                delivery_address=payload.delivery_address.strip(),
-                delivery_city=payload.delivery_city.strip(),
-                pickup_address=merchant.business_address,
-                weight_kg=float(payload.weight_kg),
-                dimensions=payload.dimensions or "20x15x10 cm",
-                status=ParcelStatus.PENDING,
-                cod_amount=float(payload.cod_amount),
-                is_prepaid=payload.cod_amount <= 0.0,
-                special_instructions=payload.special_instructions,
-                delivery_method=DeliveryMethod.DIRECT,
-                current_location_type=CurrentLocationType.SENDER,
-            )
-            session.add(db_parcel)
-            await session.commit()
-            await session.refresh(db_parcel)
-        except Exception as exc:
-            pass
+    if session is None:
+        raise HTTPException(503, "A database connection is required to create a delivery.")
+    if not inspect(merchant).persistent:
+        raise HTTPException(401, "A database-backed merchant credential is required.")
+    db_parcel = Parcel(
+        tracking_number=tracking_number,
+        sender_id=merchant.user_id or merchant.id,
+        merchant_id=merchant.id,
+        recipient_name=payload.recipient_name.strip(),
+        recipient_phone=payload.recipient_phone.strip(),
+        delivery_address=payload.delivery_address.strip(),
+        delivery_city=payload.delivery_city.strip(),
+        pickup_address=merchant.business_address,
+        weight_kg=float(payload.weight_kg),
+        dimensions=payload.dimensions or "20x15x10 cm",
+        status=ParcelStatus.PENDING,
+        cod_amount=float(payload.cod_amount),
+        is_prepaid=payload.cod_amount <= 0.0,
+        special_instructions=payload.special_instructions,
+        delivery_method=DeliveryMethod.DIRECT,
+        current_location_type=CurrentLocationType.SENDER,
+    )
+    session.add(db_parcel)
+    await webhooks.queue_event(session, db_parcel, "order.created")
+    await session.commit()
 
     delivery_record = {
         "tracking_number": tracking_number,
@@ -716,18 +715,6 @@ async def create_delivery_via_api(
         "special_instructions": payload.special_instructions,
         "created_at": now_str,
     }
-    _MERCHANT_DELIVERIES.insert(0, delivery_record)
-
-    # Part 5: Automatically trigger the 'order.created' webhook
-    webhook_svc = WebhookService()
-    await webhook_svc.trigger_parcel_status_webhook(
-        tracking_number=tracking_number,
-        status="created",
-        merchant_id=merchant.id,
-        location=payload.delivery_city,
-        note=payload.special_instructions,
-    )
-
     return MerchantDeliveryResponse(**delivery_record)
 
 
@@ -834,10 +821,10 @@ async def get_merchant_delivery(
     summary="Get merchant webhook configuration",
 )
 async def get_webhook_config(
-    merchant_id: str = "me",
-    service: MerchantService = Depends(get_merchant_service),
+    owner: int = Depends(owned_merchant_id),
+    session: AsyncSession = Depends(get_db),
 ) -> WebhookConfigResponse:
-    return await service.get_webhook_config(merchant_id)
+    return webhooks.config_view(await webhooks.get_config(session, owner))
 
 
 @router.put(
@@ -847,10 +834,11 @@ async def get_webhook_config(
 )
 async def update_webhook_config(
     payload: WebhookConfigUpdate,
-    merchant_id: str = "me",
-    service: MerchantService = Depends(get_merchant_service),
+    owner: int = Depends(owned_merchant_id),
+    session: AsyncSession = Depends(get_db),
 ) -> WebhookConfigResponse:
-    return await service.update_webhook_config(merchant_id=merchant_id, payload=payload)
+    config = await webhooks.save_config(session, owner, payload.model_dump(exclude_unset=True))
+    return webhooks.config_view(config)
 
 
 @router.post(
@@ -861,14 +849,11 @@ async def update_webhook_config(
 )
 async def test_webhook(
     payload: WebhookTestRequest = WebhookTestRequest(),
-    merchant_id: str = "me",
-    service: MerchantService = Depends(get_merchant_service),
+    owner: int = Depends(owned_merchant_id),
+    session: AsyncSession = Depends(get_db),
 ) -> WebhookTestResponse:
-    return await service.send_test_webhook(
-        merchant_id=merchant_id,
-        event_type=payload.event_type,
-        tracking_number=payload.tracking_number,
-    )
+    row = await webhooks.test_delivery(session, owner, payload.event_type, payload.tracking_number)
+    return {"log": webhooks.log_view(row), "message": row.status_text}
 
 
 @router.get(
@@ -877,11 +862,11 @@ async def test_webhook(
     summary="Get merchant webhook delivery logs",
 )
 async def get_webhook_logs(
-    merchant_id: str = "me",
+    owner: int = Depends(owned_merchant_id),
     limit: int = Query(default=50, ge=1, le=100),
-    service: MerchantService = Depends(get_merchant_service),
+    session: AsyncSession = Depends(get_db),
 ) -> List[WebhookDeliveryLogResponse]:
-    return await service.get_webhook_logs(merchant_id=merchant_id, limit=limit)
+    return await webhooks.recent_logs(session, owner, limit)
 
 
 # ---------------------------------------------------------------------------

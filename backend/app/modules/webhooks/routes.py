@@ -1,64 +1,50 @@
-from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+import json
+
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.db.session import get_optional_db
+
+from app.db.session import get_db
+from app.modules.auth.dependencies import get_authenticated_merchant_profile
+from app.modules.webhooks import service
 from app.modules.webhooks.schemas import (
-    WebhookResponse,
-    WebhookCreate,
-    WebhookConfigSchema,
-    WebhookTestPingRequest,
-    WebhookTestPingResponse,
-    WebhookLogResponse,
+    WebhookConfigSchema, WebhookLogResponse, WebhookTestPingRequest, WebhookTestPingResponse,
 )
-from app.modules.webhooks.service import WebhookService
 
 router = APIRouter(prefix="/webhooks", tags=["Webhooks"])
 
-# Singleton service instance
-webhook_service = WebhookService()
 
-
-def get_service() -> WebhookService:
-    return webhook_service
+def owned_merchant_id(merchant_id: str, merchant=Depends(get_authenticated_merchant_profile)) -> int:
+    if merchant_id not in {"me", str(merchant.id), f"MER-{merchant.id:06d}"}:
+        raise HTTPException(403, "This merchant account is outside your session.")
+    return merchant.id
 
 
 @router.get("/merchant/{merchant_id}/config", response_model=WebhookConfigSchema)
-async def get_merchant_webhook_config(
-    merchant_id: int,
-    service: WebhookService = Depends(get_service),
-) -> WebhookConfigSchema:
-    """Fetch webhook URL, secret token, and subscribed events for a merchant."""
-    return await service.get_merchant_config(merchant_id)
+async def config(owner: int = Depends(owned_merchant_id), session: AsyncSession = Depends(get_db)):
+    return service.config_view(await service.get_config(session, owner))
 
 
 @router.post("/merchant/{merchant_id}/config", response_model=WebhookConfigSchema)
-async def save_merchant_webhook_config(
-    merchant_id: int,
-    payload: WebhookConfigSchema,
-    service: WebhookService = Depends(get_service),
-) -> WebhookConfigSchema:
-    """Save target URL, active status, and event triggers for a merchant's webhook."""
-    return await service.save_merchant_config(merchant_id, payload)
+async def save(payload: WebhookConfigSchema, owner: int = Depends(owned_merchant_id),
+               session: AsyncSession = Depends(get_db)):
+    changes = payload.model_dump(exclude_unset=True)
+    return service.config_view(await service.save_config(session, owner, changes))
 
 
-@router.get("/merchant/{merchant_id}/logs", response_model=List[WebhookLogResponse])
-async def get_merchant_webhook_logs(
-    merchant_id: int,
-    service: WebhookService = Depends(get_service),
-) -> List[WebhookLogResponse]:
-    """Get delivery logs for all recent webhook notifications sent to this merchant."""
-    return await service.list_merchant_logs(merchant_id)
+@router.get("/merchant/{merchant_id}/logs", response_model=list[WebhookLogResponse])
+async def logs(owner: int = Depends(owned_merchant_id), session: AsyncSession = Depends(get_db)):
+    return await service.recent_logs(session, owner, 50)
 
 
 @router.post("/test-ping", response_model=WebhookTestPingResponse)
-async def send_test_webhook_ping(
-    payload: WebhookTestPingRequest,
-    service: WebhookService = Depends(get_service),
-) -> WebhookTestPingResponse:
-    """Send a real-time signed test webhook ping with HMAC-SHA256 signature."""
-    return await service.test_ping(
-        target_url=payload.target_url,
-        secret_key=payload.secret_key,
-        event=payload.event or "order.in_transit",
-        tracking_number=payload.tracking_number or "ND-LK-890216",
-    )
+async def ping(payload: WebhookTestPingRequest, merchant=Depends(get_authenticated_merchant_profile),
+               session: AsyncSession = Depends(get_db)):
+    config = await service.get_config(session, merchant.id)
+    if not config or config.target_url != payload.target_url:
+        raise HTTPException(409, "Save this webhook endpoint before testing it.")
+    row = await service.test_delivery(session, merchant.id, payload.event, payload.tracking_number)
+    return dict(success=row.delivery_status == "delivered", status_code=row.status_code,
+                status_text=row.status_text, duration_ms=row.duration_ms,
+                payload_sent=json.loads(row.payload_summary), message=row.status_text,
+                signature=(service.compute_hmac_signature(service.signing_secret(config),
+                          row.payload_summary.encode()) if row.status_text != "Signing secret unavailable" else ""))

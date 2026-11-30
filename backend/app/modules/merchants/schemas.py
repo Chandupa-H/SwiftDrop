@@ -345,7 +345,7 @@ class WebhookDeliveryLogResponse(BaseModel):
     id: str
     event: str
     tracking_number: str = Field(..., alias="trackingNumber", serialization_alias="trackingNumber")
-    status: int
+    status: Optional[int]
     status_text: str = Field(..., alias="statusText", serialization_alias="statusText")
     timestamp: str
     duration_ms: int = Field(..., alias="durationMs", serialization_alias="durationMs")
