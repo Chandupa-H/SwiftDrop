@@ -14,12 +14,14 @@ export function DashboardTopbar({
   config,
   userSlot,
   unreadNotifications,
+  notificationSlot,
   mobileMenuOpen,
   onMenuOpen,
 }: {
   config: DashboardRoleConfig;
   userSlot: React.ReactNode;
   unreadNotifications: number;
+  notificationSlot?: React.ReactNode;
   mobileMenuOpen: boolean;
   onMenuOpen: () => void;
 }) {
@@ -86,7 +88,11 @@ export function DashboardTopbar({
               } else if (event.key === "Enter") {
                 const term = event.currentTarget.value.trim();
                 if (term) {
-                  if (config.role === "customer") {
+                  if (config.role === "courier") {
+                    router.push(`/courier/dashboard?tracking_id=${encodeURIComponent(term)}`);
+                    setMobileSearchOpen(false);
+                    event.currentTarget.blur();
+                  } else if (config.role === "customer") {
                     router.push(`/customer/track?id=${encodeURIComponent(term)}`);
                   }
                 }
@@ -113,7 +119,7 @@ export function DashboardTopbar({
 
         <div className="dashboard-topbar-actions flex items-center gap-2">
           <ThemeToggle />
-          <NotificationsPopover unreadCount={unreadNotifications} />
+          {notificationSlot ?? <NotificationsPopover unreadCount={unreadNotifications} />}
           {userSlot}
         </div>
       </div>
@@ -121,7 +127,11 @@ export function DashboardTopbar({
   );
 }
 
-function NotificationsPopover({ unreadCount }: { unreadCount: number }) {
+export function NotificationsPopover({ unreadCount, messages, onRead }: {
+  unreadCount: number;
+  messages?: string[];
+  onRead?: () => void;
+}) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -156,7 +166,7 @@ function NotificationsPopover({ unreadCount }: { unreadCount: number }) {
         aria-label={`Notifications${unreadCount > 0 ? `, ${unreadCount} unread` : ""}`}
         aria-expanded={open}
         aria-controls="dashboard-notifications-popover"
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => { setOpen((value) => !value); onRead?.(); }}
       >
         <Bell aria-hidden="true" />
         {unreadCount > 0 && <span className="dashboard-notification-dot" aria-hidden="true" />}
@@ -170,7 +180,9 @@ function NotificationsPopover({ unreadCount }: { unreadCount: number }) {
         >
           <h2>Notifications</h2>
           <ul aria-live="polite">
-            {unreadCount === 0 ? (
+            {messages?.length ? messages.map((message, index) => (
+              <li key={index}>{message}</li>
+            )) : unreadCount === 0 ? (
               <li>No new notifications</li>
             ) : (
               <li>{unreadCount} unread notification{unreadCount === 1 ? "" : "s"}</li>
@@ -230,6 +242,7 @@ export function TopbarProfileLink({
     });
   };
 
+  const isCourier = user.roleLabel.toLowerCase() === "courier";
   const isCustomer = user.roleLabel.toLowerCase() === "customer";
 
   return (
@@ -323,13 +336,13 @@ export function TopbarProfileLink({
             ) : (
               <>
                 <Link
-                  href="/merchant/dashboard?tab=orders"
+                  href={isCourier ? "/courier/deliveries" : "/merchant/dashboard?tab=orders"}
                   onClick={() => setIsOpen(false)}
                   className="flex items-center gap-2.5 px-3 py-2 rounded-lg text-gray-700 dark:text-gray-300 hover:bg-[#F0FDF4] hover:text-[#064E3B] dark:hover:bg-[#143525] dark:hover:text-[#22c55e] font-medium transition-colors"
                   role="menuitem"
                 >
                   <Package className="w-4 h-4 text-gray-500 dark:text-gray-400" />
-                  <span>All Shipments</span>
+                  <span>{isCourier ? "Assigned Deliveries" : "All Shipments"}</span>
                 </Link>
 
                 {profileHref && (
@@ -340,7 +353,7 @@ export function TopbarProfileLink({
                     role="menuitem"
                   >
                     <Key className="w-4 h-4 text-gray-500 dark:text-gray-400" />
-                    <span>API Keys & Integrations</span>
+                    <span>{isCourier ? "My Profile" : "API Keys & Integrations"}</span>
                   </Link>
                 )}
               </>

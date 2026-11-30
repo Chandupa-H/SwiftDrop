@@ -50,7 +50,7 @@ from app.modules.couriers.schemas import (
     CourierWebSocketTicketResponse,
 )
 from app.modules.couriers.models import Courier
-from app.modules.couriers.repository import CourierRepository
+from app.modules.couriers.repository import CourierRepository, courier_parcel_order
 from app.modules.users.models import User
 from app.modules.auth.dependencies import get_authenticated_courier
 from app.modules.couriers.service import CourierService
@@ -59,7 +59,7 @@ from app.modules.couriers.cloudinary_service import (
     delete_image as delete_cloudinary_image,
     upload_image as upload_cloudinary_image,
 )
-from app.integrations.rabbitmq.client import rabbitmq_client
+from app.integrations.websockets.courier_events import publish_parcel_status_event
 from app.integrations.websockets.manager import ws_manager
 
 router = APIRouter(prefix="/couriers", tags=["Couriers"])
@@ -72,29 +72,6 @@ _FAILURE_REASON_LABELS = {
     "other": "Other",
 }
 _courier_websocket_tickets: dict[str, tuple[int, float]] = {}
-
-
-async def _publish_parcel_status_event(
-    tracking_id: str,
-    courier_id: int,
-    new_status: str,
-    parcel_id: int,
-) -> None:
-    """Publish parcel.status_changed event to RabbitMQ and broadcast via WebSocket."""
-    payload = {
-        "tracking_id": tracking_id,
-        "parcel_id": parcel_id,
-        "courier_id": courier_id,
-        "new_status": new_status,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-    }
-    # Publish to RabbitMQ (also dispatches to in-process subscribers incl. dispatcher WS)
-    await rabbitmq_client.publish_message("parcel.status.changed", payload)
-    # Broadcast directly to the courier's personal WebSocket channel
-    await ws_manager.broadcast_to_channel(f"courier_{courier_id}", {
-        "type": "PARCEL_STATUS_CHANGED",
-        "data": payload,
-    })
 
 
 def get_courier_service(session: AsyncSession = Depends(get_db)) -> CourierService:
@@ -214,20 +191,20 @@ async def _parcel_to_detail_response(
 
     delivery_proof = None
     delivery_result = None
+    latest_proof = next(
+        (
+            e
+            for e in reversed(history_entries)
+            if e.proof_reference and e.proof_public_id
+        ),
+        None,
+    )
+    if latest_proof:
+        delivery_proof = {
+            "secure_url": latest_proof.proof_reference,
+            "public_id": latest_proof.proof_public_id,
+        }
     if parcel.status == ParcelStatus.DELIVERED:
-        latest_proof = next(
-            (
-                e
-                for e in reversed(history_entries)
-                if e.proof_reference and e.proof_public_id
-            ),
-            None,
-        )
-        if latest_proof:
-            delivery_proof = {
-                "secure_url": latest_proof.proof_reference,
-                "public_id": latest_proof.proof_public_id,
-            }
         delivered_time = (
             history_entries[-1].occurred_at.isoformat()
             if history_entries
@@ -349,7 +326,7 @@ async def list_courier_proofs(
         ]
     if delivery_status:
         filtered = [r for r in filtered if r.status == delivery_status]
-    filtered.sort(key=lambda r: r.delivered_at, reverse=True)
+    filtered.sort(key=lambda r: (r.delivered_at, r.tracking_number), reverse=True)
     successful_deliveries = await session.scalar(
         select(func.count(Parcel.id)).where(
             Parcel.status == ParcelStatus.DELIVERED,
@@ -460,7 +437,7 @@ async def list_courier_failed_deliveries(
         failed_at = failed_at_value.isoformat() if failed_at_value else ""
         failure_reason = parcel.failure_reason
         failure_reason_label = (
-            _FAILURE_REASON_LABELS.get(failure_reason, "Not recorded")
+            _FAILURE_REASON_LABELS.get(failure_reason, failure_reason)
             if failure_reason
             else "Not recorded"
         )
@@ -496,6 +473,7 @@ async def list_courier_failed_deliveries(
                 previous_attempts=previous_attempts,
             )
         )
+    records.sort(key=lambda record: (record.failed_at, record.tracking_number), reverse=True)
     filtered = records
     if q:
         needle = q.strip().casefold()
@@ -528,7 +506,7 @@ async def list_courier_failed_deliveries(
         ),
         pending_redelivery=None,
         most_common_failure_reason=(
-            _FAILURE_REASON_LABELS.get(most_common, "Not recorded")
+            _FAILURE_REASON_LABELS.get(most_common, most_common)
             if most_common
             else None
         ),
@@ -833,7 +811,7 @@ async def get_courier_parcels(
         select(Parcel, assigned_parcel_times.c.assigned_at)
         .join(assigned_parcel_times, assigned_parcel_times.c.parcel_id == Parcel.id)
         .where(*filters)
-        .order_by(assigned_parcel_times.c.assigned_at.desc(), Parcel.id.desc())
+        .order_by(*courier_parcel_order(assigned_parcel_times.c.assigned_at))
         .offset(offset)
         .limit(limit)
     )
@@ -927,6 +905,7 @@ async def get_parcel_detail(
         select(DispatchAssignment).where(
             DispatchAssignment.parcel_id == parcel.id,
             DispatchAssignment.courier_id == courier.id,
+            DispatchAssignment.status != DispatchStatus.REJECTED,
         )
     )
     if not assignment_res.scalars().first():
@@ -960,6 +939,7 @@ async def upload_delivery_proof(
         select(DispatchAssignment).where(
             DispatchAssignment.parcel_id == parcel.id,
             DispatchAssignment.courier_id == courier.id,
+            DispatchAssignment.status != DispatchStatus.REJECTED,
         )
     )
     if not assignment_res.scalars().first():
@@ -1017,6 +997,7 @@ async def delete_delivery_proof(
         select(DispatchAssignment).where(
             DispatchAssignment.parcel_id == parcel.id,
             DispatchAssignment.courier_id == courier.id,
+            DispatchAssignment.status != DispatchStatus.REJECTED,
         )
     )
     if not assignment_res.scalars().first():
@@ -1073,6 +1054,7 @@ async def submit_successful_delivery(
         select(DispatchAssignment).where(
             DispatchAssignment.parcel_id == parcel.id,
             DispatchAssignment.courier_id == courier.id,
+            DispatchAssignment.status != DispatchStatus.REJECTED,
         )
     )
     if not assignment_res.scalars().first():
@@ -1113,6 +1095,7 @@ async def submit_successful_delivery(
         occurred_at=datetime.now(timezone.utc),
     )
     session.add(history_entry)
+    await repo.complete_assignment(courier.id, parcel.id, history_entry.occurred_at)
     await session.commit()
     await session.refresh(parcel)
     history_res = await session.execute(
@@ -1122,7 +1105,7 @@ async def submit_successful_delivery(
     )
     history = list(history_res.scalars().all())
     # Publish RabbitMQ event + WebSocket broadcast (delivered)
-    await _publish_parcel_status_event(tracking_id, courier.id, "delivered", parcel.id)
+    await publish_parcel_status_event(tracking_id, courier.id, "delivered", parcel.id)
     return await _parcel_to_detail_response(parcel, history, courier.id, session)
 
 
@@ -1148,6 +1131,7 @@ async def submit_failed_delivery(
         select(DispatchAssignment).where(
             DispatchAssignment.parcel_id == parcel.id,
             DispatchAssignment.courier_id == courier.id,
+            DispatchAssignment.status != DispatchStatus.REJECTED,
         )
     )
     if not assignment_res.scalars().first():
@@ -1170,6 +1154,7 @@ async def submit_failed_delivery(
         occurred_at=datetime.now(timezone.utc),
     )
     session.add(history_entry)
+    await repo.complete_assignment(courier.id, parcel.id, history_entry.occurred_at)
     await session.commit()
     await session.refresh(parcel)
     history_res = await session.execute(
@@ -1179,7 +1164,7 @@ async def submit_failed_delivery(
     )
     history = list(history_res.scalars().all())
     # Publish RabbitMQ event + WebSocket broadcast (failed/cancelled)
-    await _publish_parcel_status_event(tracking_id, courier.id, "cancelled", parcel.id)
+    await publish_parcel_status_event(tracking_id, courier.id, "cancelled", parcel.id)
     return await _parcel_to_detail_response(parcel, history, courier.id, session)
 
 
@@ -1203,6 +1188,7 @@ async def update_parcel_status(
         select(DispatchAssignment).where(
             DispatchAssignment.parcel_id == parcel.id,
             DispatchAssignment.courier_id == courier.id,
+            DispatchAssignment.status != DispatchStatus.REJECTED,
         )
     )
     if not assignment_res.scalars().first():
@@ -1233,6 +1219,8 @@ async def update_parcel_status(
         occurred_at=datetime.now(timezone.utc),
     )
     session.add(history_entry)
+    if new_status in {ParcelStatus.DELIVERED, ParcelStatus.CANCELLED}:
+        await repo.complete_assignment(courier.id, parcel.id, history_entry.occurred_at)
     await session.commit()
     await session.refresh(parcel)
     history_res = await session.execute(
@@ -1242,5 +1230,5 @@ async def update_parcel_status(
     )
     history = list(history_res.scalars().all())
     # Publish RabbitMQ event + WebSocket broadcast (generic status update)
-    await _publish_parcel_status_event(tracking_id, courier.id, new_status.value, parcel.id)
+    await publish_parcel_status_event(tracking_id, courier.id, new_status.value, parcel.id)
     return await _parcel_to_detail_response(parcel, history, courier.id, session)

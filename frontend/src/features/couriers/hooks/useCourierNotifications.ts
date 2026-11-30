@@ -1,18 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { createCourierWebSocketTicket } from "../api/courier.api";
-
-/**
- * WebSocket hook for the courier's personal notification channel.
- * Connects to /api/v1/couriers/courier/ws and calls onParcelStatusChanged
- * whenever a PARCEL_STATUS_CHANGED message arrives.
- *
- * The backend broadcasts to channel `courier_{id}` after every status mutation:
- *   - update_parcel_status
- *   - submit_successful_delivery
- *   - submit_failed_delivery
- */
 
 function getCourierWsUrl(ticket: string): string {
   const apiUrl = new URL(
@@ -25,115 +14,54 @@ function getCourierWsUrl(ticket: string): string {
   return apiUrl.toString();
 }
 
-interface CourierNotificationPayload {
-  tracking_id: string;
-  parcel_id: number;
-  courier_id: number;
-  new_status: string;
-  timestamp: string;
-}
+export function useCourierNotifications(onChange: (message?: string) => void) {
+  useEffect(() => {
+    let disposed = false;
+    let attempts = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    let socket: WebSocket | undefined;
 
-interface UseCourierNotificationsOptions {
-  /** Called when any parcel status changes for this courier. */
-  onParcelStatusChanged?: (payload: CourierNotificationPayload) => void;
-  /** Whether the hook should connect (e.g. only when courier is logged in). */
-  enabled?: boolean;
-}
-
-export function useCourierNotifications({
-  onParcelStatusChanged,
-  enabled = true,
-}: UseCourierNotificationsOptions = {}) {
-  const socketRef = useRef<WebSocket | null>(null);
-  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const reconnectAttemptsRef = useRef(0);
-  const isMountedRef = useRef(false);
-  const isConnectingRef = useRef(false);
-  const enabledRef = useRef(enabled);
-  const connectRef = useRef<(() => Promise<void>) | null>(null);
-
-  const connect = useCallback(async () => {
-    if (!isMountedRef.current || !enabledRef.current) return;
-    if (
-      socketRef.current &&
-      (socketRef.current.readyState === WebSocket.OPEN ||
-        socketRef.current.readyState === WebSocket.CONNECTING)
-    )
-      return;
-    if (isConnectingRef.current) return;
-
-    isConnectingRef.current = true;
-    try {
-      const { ticket } = await createCourierWebSocketTicket();
-      if (!isMountedRef.current || !enabledRef.current) return;
-
-      const socket = new WebSocket(getCourierWsUrl(ticket));
-      socketRef.current = socket;
-
-      socket.onopen = () => {
-        reconnectAttemptsRef.current = 0;
-      };
-
-      socket.onmessage = (event) => {
-        try {
-          const msg = JSON.parse(event.data as string) as {
-            type?: string;
-            data?: CourierNotificationPayload;
-          };
-          if (msg.type === "PARCEL_STATUS_CHANGED" && msg.data) {
-            onParcelStatusChanged?.(msg.data);
-          }
-        } catch {
-          // Ignore malformed messages
-        }
-      };
-
-      socket.onclose = () => {
-        if (!isMountedRef.current) return;
-        socketRef.current = null;
-        // Exponential back-off: max 16 s
-        const delay = Math.min(1000 * 2 ** reconnectAttemptsRef.current, 16000);
-        reconnectAttemptsRef.current += 1;
-        reconnectTimerRef.current = setTimeout(() => {
-          reconnectTimerRef.current = null;
-          void connectRef.current?.();
-        }, delay);
-      };
-
-      socket.onerror = () => {
-        socket.close();
-      };
-    } catch {
-      if (!isMountedRef.current) return;
-      const delay = Math.min(1000 * 2 ** reconnectAttemptsRef.current, 16000);
-      reconnectAttemptsRef.current += 1;
-      reconnectTimerRef.current = setTimeout(() => {
-        reconnectTimerRef.current = null;
-        void connectRef.current?.();
-      }, delay);
-    } finally {
-      isConnectingRef.current = false;
+    function retry() {
+      if (disposed) return;
+      timer = setTimeout(connect, Math.min(1000 * 2 ** attempts++, 16000));
     }
-  }, [onParcelStatusChanged]);
 
-  useEffect(() => {
-    connectRef.current = connect;
-  }, [connect]);
-
-  useEffect(() => {
-    isMountedRef.current = true;
-    enabledRef.current = enabled;
-    if (enabled) void connect();
-
-    return () => {
-      isMountedRef.current = false;
-      enabledRef.current = false;
-      if (reconnectTimerRef.current !== null) {
-        clearTimeout(reconnectTimerRef.current);
-        reconnectTimerRef.current = null;
+    async function connect() {
+      try {
+        const { ticket } = await createCourierWebSocketTicket();
+        if (disposed) return;
+        socket = new WebSocket(getCourierWsUrl(ticket));
+        socket.onopen = () => {
+          attempts = 0;
+          onChange(); // Recover events missed before connection or during an outage.
+        };
+        socket.onmessage = ({ data }) => {
+          try {
+            const message = JSON.parse(data);
+            if (message?.type === "PARCEL_STATUS_CHANGED" && typeof message.data?.tracking_id === "string" && typeof message.data.new_status === "string") {
+              onChange(`${message.data.tracking_id} · ${message.data.new_status.replaceAll("_", " ")}`);
+            } else if (message?.type === "COURIER_ASSIGNMENTS_CHANGED") {
+              onChange("Your assigned deliveries have changed.");
+            }
+          } catch {
+            // Ignore frames outside the notification protocol.
+          }
+        };
+        socket.onerror = () => socket?.close();
+        socket.onclose = retry;
+      } catch {
+        retry();
       }
-      socketRef.current?.close();
-      socketRef.current = null;
+    }
+
+    void connect();
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+      if (socket) {
+        socket.onopen = socket.onmessage = socket.onclose = socket.onerror = null;
+        socket.close();
+      }
     };
-  }, [enabled, connect]);
+  }, [onChange]);
 }

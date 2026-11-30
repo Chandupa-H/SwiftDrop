@@ -117,6 +117,9 @@ async def websocket_endpoint(websocket: WebSocket, channel_id: str):
     """
     Real-time WebSocket endpoint for live courier tracking and notifications.
     """
+    if channel_id.startswith(("courier_", "courier-location:")):
+        await websocket.close(code=1008)
+        return
     await ws_manager.connect(websocket, channel_id)
     try:
         while True:

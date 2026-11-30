@@ -1,5 +1,8 @@
 "use client";
 
+import { CourierPagination, useCourierPage } from "./CourierPagination";
+import { useCourierRevision } from "./CourierUpdates";
+
 import { useEffect, useMemo, useState } from "react";
 import { AlertCircle, AlertTriangle, Search, X } from "lucide-react";
 import { PageHeader, StatCard, StatusBadge } from "@/components/dashboard";
@@ -41,6 +44,7 @@ function redeliveryLabel(value: string | null): string {
 }
 
 export function FailedDeliveriesPage() {
+  const revision = useCourierRevision();
   const [query, setQuery] = useState("");
   const [reason, setReason] = useState("");
   const [deliveryDate, setDeliveryDate] = useState("");
@@ -60,12 +64,13 @@ export function FailedDeliveriesPage() {
     }),
     [query, reason, deliveryDate]
   );
-  const requestKey = `${params.q ?? ""}:${params.reason ?? ""}:${params.date ?? ""}:${requestVersion}`;
+  const requestKey = `${revision}:${params.q ?? ""}:${params.reason ?? ""}:${params.date ?? ""}:${requestVersion}`;
   const loading = result?.key !== requestKey;
   const errorMessage =
     result?.key === requestKey ? result.errorMessage : null;
   const data = result?.key === requestKey ? result.data : null;
 
+  const failedPage = useCourierPage(data?.items ?? [], JSON.stringify(params));
   useEffect(() => {
     let active = true;
     getCourierFailedDeliveries(params)
@@ -165,38 +170,41 @@ export function FailedDeliveriesPage() {
         </Card>
       ) : (
         <>
-          <p className="text-sm text-muted-foreground" aria-live="polite">Showing {data.total} failed {data.total === 1 ? "attempt" : "attempts"}</p>
-          <div className="grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-            {data.items.map((record) => (
-              <button
-                type="button"
-                key={`${record.tracking_number}:${record.failed_at}`}
-                onClick={() => setSelectedRecord(record)}
-                className="min-w-0 rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                aria-label={`View failed delivery ${record.tracking_number}, attempt ${record.attempt_number}`}
-              >
-                <Card className="flex h-full min-w-0 flex-col gap-3 border-border/80 p-4 shadow-sm transition-shadow hover:shadow-md">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0"><h2 className="break-all text-sm font-semibold">{record.tracking_number}</h2><p className="mt-1 text-sm text-muted-foreground">Attempt {record.attempt_number}</p></div>
-                    <StatusBadge label={statusLabel(record.parcel_status)} tone={["failed", "cancelled"].includes(record.parcel_status) ? "danger" : record.parcel_status === "delivered" ? "success" : "neutral"} />
-                  </div>
-                  <div className="space-y-2 text-sm">
-                    <p className="font-medium">{record.customer_name}</p>
-                    <p className="break-words text-muted-foreground">{record.delivery_address}</p>
-                    <time className="block text-xs text-muted-foreground" dateTime={record.failed_at}>{formatColomboDate(record.failed_at)}</time>
-                  </div>
-                  <div className="rounded-lg bg-muted/60 p-3 text-sm">
-                    <p className="font-medium">{record.failure_reason_label}</p>
-                    {record.note && <p className="mt-1 line-clamp-2 text-muted-foreground">{record.note}</p>}
-                  </div>
-                  <div className="mt-auto flex items-center justify-between gap-2 border-t border-border pt-3 text-xs">
-                    <span className="text-muted-foreground">Redelivery</span>
-                    <span className="font-medium">{redeliveryLabel(record.redelivery_status)}</span>
-                  </div>
-                </Card>
-              </button>
-            ))}
-          </div>
+          <p className="text-sm text-muted-foreground" aria-live="polite">{data.total} failed {data.total === 1 ? "attempt" : "attempts"}</p>
+          <>
+            <div className="grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              {failedPage.items.map((record) => (
+                <button
+                  type="button"
+                  key={`${record.tracking_number}:${record.failed_at}`}
+                  onClick={() => setSelectedRecord(record)}
+                  className="min-w-0 rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  aria-label={`View failed delivery ${record.tracking_number}, attempt ${record.attempt_number}`}
+                >
+                  <Card className="flex h-full min-w-0 flex-col gap-3 border-border/80 p-4 shadow-sm transition-shadow hover:shadow-md">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0"><h2 className="break-all text-sm font-semibold">{record.tracking_number}</h2><p className="mt-1 text-sm text-muted-foreground">Attempt {record.attempt_number}</p></div>
+                      <StatusBadge label={statusLabel(record.parcel_status)} tone={["failed", "cancelled"].includes(record.parcel_status) ? "danger" : record.parcel_status === "delivered" ? "success" : "neutral"} />
+                    </div>
+                    <div className="space-y-2 text-sm">
+                      <p className="font-medium">{record.customer_name}</p>
+                      <p className="break-words text-muted-foreground">{record.delivery_address}</p>
+                      <time className="block text-xs text-muted-foreground" dateTime={record.failed_at}>{formatColomboDate(record.failed_at)}</time>
+                    </div>
+                    <div className="rounded-lg bg-muted/60 p-3 text-sm">
+                      <p className="font-medium">{record.failure_reason_label}</p>
+                      {record.note && <p className="mt-1 line-clamp-2 text-muted-foreground">{record.note}</p>}
+                    </div>
+                    <div className="mt-auto flex items-center justify-between gap-2 border-t border-border pt-3 text-xs">
+                      <span className="text-muted-foreground">Redelivery</span>
+                      <span className="font-medium">{redeliveryLabel(record.redelivery_status)}</span>
+                    </div>
+                  </Card>
+                </button>
+              ))}
+            </div>
+            <CourierPagination {...failedPage} label="Failed delivery pages" />
+          </>
           <p className="text-xs text-muted-foreground">Retry Delivery is unavailable because the backend does not currently support a safe retry workflow.</p>
         </>
       )}

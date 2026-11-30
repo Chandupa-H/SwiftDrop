@@ -73,7 +73,7 @@ class StubCourierService:
         self.location_request = None
         self.status_request = None
 
-    async def get_courier_deliveries(self, courier_id, status, delivery_date):
+    async def get_courier_deliveries(self, courier_id, status, delivery_date=None):
         self.request = (courier_id, status, delivery_date)
         return [self.delivery()]
 
@@ -177,7 +177,7 @@ async def test_delivery_route_uses_authenticated_courier_and_status(async_client
     courier_id, statuses, requested_date = service.request
     assert courier_id == 42
     assert statuses == [ParcelStatus.PICKED_UP, ParcelStatus.OUT_FOR_DELIVERY]
-    assert requested_date == datetime.now(ZoneInfo("Asia/Colombo")).date()
+    assert requested_date is None
 
 
 @pytest.mark.asyncio
@@ -637,7 +637,7 @@ class StatusRepositoryStub:
             id=delivery_id, status=status, failure_reason=None
         )
         self.courier_id = courier_id
-        self.session = SimpleNamespace(flush=self.flush)
+        self.session = SimpleNamespace(flush=self.flush, commit=self.flush)
         self.status_history = []
         self.completed_assignments = []
 
@@ -831,7 +831,9 @@ async def test_repository_scopes_orders_and_filters_deliveries():
     assert "dispatch_assignments.courier_id" in first_sql
     assert "dispatch_assignments.assigned_at" in first_sql
     assert "parcels.status" in first_sql
-    assert "ORDER BY dispatch_assignments.assigned_at" in first_sql
+    assert "ORDER BY CASE" in first_sql
+    assert "max(parcel_status_history.occurred_at)" in first_sql
+    assert "parcels.id DESC" in first_sql
     assert 41 in first.compile().params.values()
     assert 73 in second.compile().params.values()
 

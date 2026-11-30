@@ -1,17 +1,16 @@
 /**
- * Parcels table with filters and actions.
+ * Parcels table with filters and pagination.
  * Props:
  * - parcels: ParcelListItem[] - list of parcels to display
  * - total: number - total count for "Showing X of Y"
  * - filter: TableFilter - currently selected filter
  * - onFilterChange: (filter: TableFilter) => void
- * - onOpen: (trackingId: string, action?: ActionType) => void - open drawer with optional pre-expanded action
+ * - onOpen: (trackingId: string) => void - open parcel details
  * - loading?: boolean - show skeleton rows
  * - error?: string - error message
  * - onRetry?: () => void - retry handler for errors
  */
 
-import { useState } from "react";
 import Link from "next/link";
 import { StatusBadge, EmptyState } from "@/components/dashboard";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
@@ -19,14 +18,13 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import {
-  MoreVertical,
   ArrowRight,
   ChevronLeft,
   ChevronRight,
   Package,
 } from "lucide-react";
 import { getStatusLabel, getStatusTone } from "../lib/status";
-import type { ParcelListItem, TableFilter, ActionType } from "../types";
+import type { ParcelListItem, TableFilter } from "../types";
 
 const filters: Array<{ key: TableFilter; label: string }> = [
   { key: "all", label: "All" },
@@ -56,7 +54,7 @@ export function ParcelsTable({
   filter: TableFilter;
   onFilterChange: (filter: TableFilter) => void;
   onPageChange: (page: number) => void;
-  onOpen: (trackingId: string, action?: ActionType) => void;
+  onOpen: (trackingId: string) => void;
   loading?: boolean;
   error?: string;
   onRetry?: () => void;
@@ -143,7 +141,6 @@ export function ParcelsTable({
                     <TableHead className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Destination</TableHead>
                     <TableHead className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Status</TableHead>
                     <TableHead className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">Assigned at</TableHead>
-                    <TableHead className="w-12 px-4 py-3 text-right"></TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -153,7 +150,12 @@ export function ParcelsTable({
                       onClick={() => onOpen(parcel.trackingId)}
                       className="group h-16 cursor-pointer border-t border-[#edf2ee] transition-colors hover:bg-[#f5faf6]"
                     >
-                      <TableCell className="px-4 py-3 font-semibold text-slate-900">{parcel.trackingId}</TableCell>
+                      <TableCell className="px-4 py-3 font-semibold text-slate-900">
+                        <button type="button" aria-label={`Open parcel ${parcel.trackingId}`} aria-haspopup="dialog"
+                          className="rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2">
+                          {parcel.trackingId}
+                        </button>
+                      </TableCell>
                       <TableCell className="px-4 py-3">
                         <div className="flex items-center gap-3">
                           <Avatar size="sm">
@@ -169,9 +171,6 @@ export function ParcelsTable({
                         <StatusBadge label={getStatusLabel(parcel.status)} tone={getStatusTone(parcel.status)} />
                       </TableCell>
                       <TableCell className="px-4 py-3 text-sm text-slate-500">{parcel.assignedAtDisplay}</TableCell>
-                      <TableCell className="px-4 py-3 text-right">
-                        <ActionMenu onSelect={(action) => onOpen(parcel.trackingId, action)} />
-                      </TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -251,51 +250,5 @@ export function ParcelsTable({
         )}
       </div>
     </section>
-  );
-}
-
-function ActionMenu({ onSelect }: { onSelect: (action: ActionType) => void }) {
-  const [open, setOpen] = useState(false);
-
-  const actions: Array<{ type: ActionType; label: string }> = [
-    { type: "update-status", label: "View details" },
-    { type: "update-status", label: "Update status" },
-    { type: "upload-proof", label: "Upload proof" },
-    { type: "report-failed", label: "Report failed delivery" },
-  ];
-
-  return (
-    <div className="relative">
-      <button
-        onClick={(e) => {
-          e.stopPropagation();
-          setOpen(!open);
-        }}
-        className="w-8 h-8 rounded-lg hover:bg-[var(--dashboard-neutral-bg)] flex items-center justify-center"
-        aria-label="Actions"
-      >
-        <MoreVertical className="w-4 h-4" />
-      </button>
-      {open && (
-        <>
-          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-          <div className="absolute right-0 top-full mt-1 w-48 bg-white rounded-xl shadow-lg border border-[var(--dashboard-hairline)] py-2 z-50">
-            {actions.map((action) => (
-              <button
-                key={action.label}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onSelect(action.type);
-                  setOpen(false);
-                }}
-                className="w-full px-4 py-2 text-left text-sm hover:bg-[var(--dashboard-page-bg)] transition-colors"
-              >
-                {action.label}
-              </button>
-            ))}
-          </div>
-        </>
-      )}
-    </div>
   );
 }

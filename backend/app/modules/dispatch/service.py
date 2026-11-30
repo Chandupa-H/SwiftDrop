@@ -13,6 +13,7 @@ from app.modules.dispatch.schemas import (
 )
 from app.modules.dispatch.repository import DispatchRepository
 from app.modules.parcels.models import Parcel, ParcelStatus, CurrentLocationType, DeliveryMethod
+from app.integrations.websockets.courier_events import notify_courier_assignments
 from app.integrations.rabbitmq.client import rabbitmq_client
 
 
@@ -84,7 +85,8 @@ class DispatchService:
             parcel.delivery_method = DeliveryMethod.DIRECT
 
         if self.repository.session:
-            await self.repository.session.flush()
+            await self.repository.session.commit()
+        await notify_courier_assignments(saved.courier_id)
 
         # 5. Publish CourierAssigned event
         await rabbitmq_client.publish_message(
@@ -151,6 +153,10 @@ class DispatchService:
         )
         saved = await self.repository.create(new_assignment)
 
+        if self.repository.session:
+            await self.repository.session.commit()
+        await notify_courier_assignments(previous_courier_id, saved.courier_id)
+
         # Publish CourierReassigned event
         await rabbitmq_client.publish_message(
             "dispatch.courier.reassigned",
@@ -205,7 +211,9 @@ class DispatchService:
         await change_status(self.repository.session, parcel, ParcelStatus.IN_TRANSIT)
 
         if self.repository.session:
-            await self.repository.session.flush()
+            await self.repository.session.commit()
+        if active_assignment:
+            await notify_courier_assignments(active_assignment.courier_id)
 
         # Publish WarehouseParcelReceived event
         await rabbitmq_client.publish_message(
@@ -262,7 +270,8 @@ class DispatchService:
         await change_status(self.repository.session, parcel, ParcelStatus.OUT_FOR_DELIVERY)
 
         if self.repository.session:
-            await self.repository.session.flush()
+            await self.repository.session.commit()
+        await notify_courier_assignments(saved.courier_id)
 
         # Publish event
         await rabbitmq_client.publish_message(
@@ -318,7 +327,8 @@ class DispatchService:
         if payload.status == DispatchStatus.COMPLETED:
             assignment.completed_at = datetime.now(timezone.utc)
         if self.repository.session:
-            await self.repository.session.flush()
+            await self.repository.session.commit()
+        await notify_courier_assignments(assignment.courier_id)
         return assignment
 
     async def get_dashboard_stats(self) -> Dict[str, int]:
@@ -408,6 +418,11 @@ class DispatchService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Active delivery for parcel {parcel_id} not found or status invalid",
             )
+
+        if self.repository.session:
+            await self.repository.session.commit()
+        if result["courier_id"] is not None:
+            await notify_courier_assignments(result["courier_id"])
 
         # Publish parcel.status.updated event to RabbitMQ broker
         event_payload = {

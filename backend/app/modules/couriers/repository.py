@@ -13,6 +13,31 @@ from app.modules.dispatch.models import DispatchAssignment, DispatchStatus
 from app.modules.parcels.models import Parcel, ParcelStatus, ParcelStatusHistory
 
 
+def courier_parcel_order(assigned_at):
+    # A proof upload records the existing status again. Only transitions
+    # count toward recency, including the delivered entry carrying final proof.
+    status_time = (
+        select(func.max(ParcelStatusHistory.occurred_at))
+        .where(
+            ParcelStatusHistory.parcel_id == Parcel.id,
+            ParcelStatusHistory.status == Parcel.status,
+            ParcelStatusHistory.occurred_at >= assigned_at,
+            or_(ParcelStatusHistory.proof_reference.is_(None), Parcel.status == ParcelStatus.DELIVERED),
+        )
+        .correlate_except(ParcelStatusHistory)
+        .scalar_subquery()
+    )
+    priority = case(
+        (Parcel.status == ParcelStatus.PENDING, 0),
+        (Parcel.status == ParcelStatus.PICKED_UP, 1),
+        (Parcel.status == ParcelStatus.IN_TRANSIT, 2),
+        (Parcel.status == ParcelStatus.OUT_FOR_DELIVERY, 3),
+        (Parcel.status == ParcelStatus.DELIVERED, 4),
+        else_=5,
+    )
+    return priority, func.coalesce(status_time, assigned_at).desc(), Parcel.id.desc()
+
+
 class CourierRepository:
     def __init__(self, session: AsyncSession):
         self.session = session
@@ -84,7 +109,7 @@ class CourierRepository:
             .join(DispatchAssignment, DispatchAssignment.parcel_id == Parcel.id)
             .outerjoin(Customer, Customer.id == Parcel.sender_id)
             .where(*base_filters)
-            .order_by(DispatchAssignment.assigned_at.asc())
+            .order_by(*courier_parcel_order(DispatchAssignment.assigned_at))
         )
         if status:
             statement = statement.where(Parcel.status.in_(status))

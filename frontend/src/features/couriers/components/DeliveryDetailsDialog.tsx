@@ -23,6 +23,8 @@ import {
   postCourierLocation,
   updateCourierDeliveryStatus,
   uploadDeliveryProof,
+  submitSuccessfulDelivery,
+  submitFailedDelivery,
 } from "../api/courier.api";
 import type { DeliveryTrackingDTO } from "../api/courier.dto";
 import type { DeliveryStatus } from "../types";
@@ -80,13 +82,15 @@ export function DeliveryDetailsDialog({
   const [submitting, setSubmitting] = useState(false);
   const [locationState, setLocationState] = useState<LocationState>("waiting");
   const [locationSyncError, setLocationSyncError] = useState(false);
-  const [actionError, setActionError] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   // Outcome selector state (for out_for_delivery step)
   const [outcomeChoice, setOutcomeChoice] = useState<OutcomeChoice>(null);
   const [proofFile, setProofFile] = useState<File | null>(null);
   const [proofPreview, setProofPreview] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState(0);
+  const [recipientName, setRecipientName] = useState("");
+  const [uploadedProof, setUploadedProof] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
 
   // Reset outcome state whenever a new dialog opens or status changes
@@ -94,9 +98,15 @@ export function DeliveryDetailsDialog({
     setOutcomeChoice(null);
     setProofFile(null);
     setProofPreview(null);
+    setRecipientName("");
+    setUploadedProof(false);
     setCancelReason("");
     setUploadProgress(0);
   }, [deliveryId, tracking?.delivery.status]);
+
+  useEffect(() => () => {
+    if (proofPreview) URL.revokeObjectURL(proofPreview);
+  }, [proofPreview]);
 
   const stopTracking = useCallback(() => {
     if (initialLoadTimerRef.current !== null) {
@@ -113,11 +123,13 @@ export function DeliveryDetailsDialog({
     }
   }, []);
 
+  const requestId = useRef(0);
   const refresh = useCallback(async (showLoading = false) => {
+    const id = ++requestId.current;
     if (showLoading && mountedRef.current) setLoading(true);
     try {
       const result = await getCourierTracking(deliveryId);
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || id !== requestId.current) return;
       trackingRef.current = result;
       setTracking(result);
       setError(false);
@@ -126,9 +138,9 @@ export function DeliveryDetailsDialog({
       }
     } catch (requestError) {
       console.error("Failed to load courier delivery tracking:", requestError);
-      if (mountedRef.current) setError(true);
+      if (mountedRef.current && id === requestId.current) setError(true);
     } finally {
-      if (mountedRef.current) setLoading(false);
+      if (mountedRef.current && id === requestId.current) setLoading(false);
     }
   }, [deliveryId, stopTracking]);
 
@@ -231,14 +243,14 @@ export function DeliveryDetailsDialog({
     const action = nextAction[tracking.delivery.status];
     if (!action || !getNextStatuses(tracking.delivery.status).includes(action.status)) return;
     setSubmitting(true);
-    setActionError(false);
+    setActionError(null);
     try {
       await updateCourierDeliveryStatus(deliveryId, { status: action.status });
       await refresh();
       if (mountedRef.current) onStatusUpdated();
     } catch (statusError) {
       console.error("Failed to update delivery status:", statusError);
-      if (mountedRef.current) setActionError(true);
+      if (mountedRef.current) setActionError(statusError instanceof Error ? statusError.message : "Unable to update delivery.");
     } finally {
       if (mountedRef.current) setSubmitting(false);
     }
@@ -248,34 +260,30 @@ export function DeliveryDetailsDialog({
   const handleOutcomeAction = async () => {
     if (!tracking || !outcomeChoice) return;
     setSubmitting(true);
-    setActionError(false);
+    setActionError(null);
     try {
       if (outcomeChoice === "delivered") {
-        let proofReference: string | undefined;
-        if (proofFile) {
+        if (!proofFile || !recipientName.trim()) return;
+        if (!uploadedProof) {
           setUploadProgress(0);
-          const result = await uploadDeliveryProof(
-            tracking.delivery.tracking_number,
-            proofFile,
-            (pct) => { if (mountedRef.current) setUploadProgress(pct); }
-          );
-          proofReference = result.secure_url;
+          await uploadDeliveryProof(tracking.delivery.tracking_number, proofFile,
+            pct => { if (mountedRef.current) setUploadProgress(pct); });
+          if (mountedRef.current) setUploadedProof(true);
         }
-        await updateCourierDeliveryStatus(deliveryId, {
-          status: "delivered",
-          proof_reference: proofReference,
+        await submitSuccessfulDelivery(tracking.delivery.tracking_number, {
+          recipient_name: recipientName.trim(),
+          confirmed: true,
         });
       } else {
-        await updateCourierDeliveryStatus(deliveryId, {
-          status: "cancelled",
-          failure_reason: cancelReason.trim(),
+        await submitFailedDelivery(tracking.delivery.tracking_number, {
+          failure_reason: "other", note: cancelReason.trim(), confirmed: true,
         });
       }
       await refresh();
       if (mountedRef.current) onStatusUpdated();
     } catch (err) {
       console.error("Failed to update delivery outcome:", err);
-      if (mountedRef.current) setActionError(true);
+      if (mountedRef.current) setActionError(err instanceof Error ? err.message : "Unable to record delivery outcome.");
     } finally {
       if (mountedRef.current) setSubmitting(false);
     }
@@ -284,6 +292,12 @@ export function DeliveryDetailsDialog({
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 5 * 1024 * 1024) {
+      setActionError("Choose a JPEG, PNG or WebP photo of 5 MB or less.");
+      return;
+    }
+    setActionError(null);
+    setUploadedProof(false);
     setProofFile(file);
     const url = URL.createObjectURL(file);
     setProofPreview(url);
@@ -455,7 +469,7 @@ export function DeliveryDetailsDialog({
               )}
               {actionError && (
                 <p role="alert" className="text-sm text-destructive">
-                  Could not update this delivery. Please try again.
+                  {actionError}
                 </p>
               )}
 
@@ -501,6 +515,10 @@ export function DeliveryDetailsDialog({
                         <ArrowLeft className="size-3.5" /> Change
                       </button>
 
+                      <label className="block text-sm font-medium">Recipient name
+                        <input className="mt-1 block w-full rounded-lg border p-2" required maxLength={255}
+                          value={recipientName} disabled={submitting} onChange={event => setRecipientName(event.target.value)} />
+                      </label>
                       <p className="text-sm font-medium">Upload proof of delivery</p>
 
                       {/* File picker */}
@@ -508,7 +526,7 @@ export function DeliveryDetailsDialog({
                         <input
                           ref={fileInputRef}
                           type="file"
-                          accept="image/*"
+                          accept="image/jpeg,image/png,image/webp"
                           capture="environment"
                           className="sr-only"
                           onChange={handleFileChange}
@@ -554,7 +572,7 @@ export function DeliveryDetailsDialog({
                       <Button
                         type="button"
                         className="min-h-11 w-full bg-green-600 hover:bg-green-700"
-                        disabled={!proofFile || submitting}
+                        disabled={!proofFile || !recipientName.trim() || submitting}
                         onClick={() => void handleOutcomeAction()}
                       >
                         {submitting ? "Confirming delivery…" : "Confirm Delivery"}

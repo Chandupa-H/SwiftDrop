@@ -2,6 +2,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import Optional, List
 from zoneinfo import ZoneInfo
 from fastapi import HTTPException, status as http_status
+from app.integrations.websockets.courier_events import publish_parcel_status_event
 from app.modules.webhooks.service import change_status
 from app.modules.couriers.models import Courier
 from app.modules.couriers.schemas import (
@@ -251,7 +252,13 @@ class CourierService:
             await self.repository.complete_assignment(
                 courier_id, delivery_id, occurred_at
             )
-        return await self.get_assigned_delivery(courier_id, delivery_id)
+        delivery = await self.get_assigned_delivery(courier_id, delivery_id)
+        await self.repository.session.commit()
+        if delivery:
+            await publish_parcel_status_event(
+                delivery.tracking_number, courier_id, next_status.value, delivery_id
+            )
+        return delivery
 
     async def post_courier_location(
         self, courier: Courier, payload: CourierLocationUpdateRequest

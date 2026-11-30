@@ -1,5 +1,8 @@
 "use client";
 
+import { CourierPagination, useCourierPage } from "./CourierPagination";
+import { useCourierRevision } from "./CourierUpdates";
+
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { AlertCircle } from "lucide-react";
@@ -12,6 +15,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { getCourierDeliveries } from "../api/courier.api";
 import type { DeliveryListItemDTO } from "../api/courier.dto";
 import type { DeliveryStatus } from "../types";
+import { sortCourierParcelsByStatus } from "../lib/status";
 import { DeliveryCard } from "./DeliveryCard";
 import { DeliveryDetailsDialog } from "./DeliveryDetailsDialog";
 
@@ -102,6 +106,7 @@ export function AssignedDeliveriesSkeleton() {
 }
 
 export function AssignedDeliveries() {
+  const revision = useCourierRevision();
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -113,20 +118,21 @@ export function AssignedDeliveries() {
   );
   const [retryCount, setRetryCount] = useState(0);
   const [selectedDeliveryId, setSelectedDeliveryId] = useState<number | null>(null);
-  const requestKey = `${selectedStatuses?.join(",") ?? "all"}:${retryCount}`;
+  const requestKey = `${revision}:${retryCount}`;
 
   const [result, setResult] = useState<{
     requestKey: string;
-    deliveries: DeliveryListItemDTO[];
     allDeliveries: DeliveryListItemDTO[];
     failed: boolean;
   } | null>(null);
 
   const loading = result?.requestKey !== requestKey;
   const failed = result?.requestKey === requestKey && result.failed;
-  const deliveries =
-    result?.requestKey === requestKey ? result.deliveries : [];
   const allDeliveries = result?.allDeliveries ?? [];
+  const deliveries = selectedStatuses
+    ? allDeliveries.filter(item => selectedStatuses.includes(item.status))
+    : allDeliveries;
+  const assignedPage = useCourierPage(deliveries, activeTab);
   const summary = {
     total: allDeliveries.length,
     pending: allDeliveries.filter((delivery) => delivery.status === "pending").length,
@@ -139,16 +145,12 @@ export function AssignedDeliveries() {
   useEffect(() => {
     let active = true;
 
-    Promise.all([
-      getCourierDeliveries(),
-      selectedStatuses ? getCourierDeliveries(selectedStatuses) : undefined,
-    ])
-      .then(([allResult, filteredResult]) => {
+    getCourierDeliveries()
+      .then(allResult => {
         if (active) {
           setResult({
             requestKey,
-            allDeliveries: allResult,
-            deliveries: filteredResult ?? allResult,
+            allDeliveries: sortCourierParcelsByStatus(allResult),
             failed: false,
           });
         }
@@ -159,7 +161,6 @@ export function AssignedDeliveries() {
           setResult({
             requestKey,
             allDeliveries: [],
-            deliveries: [],
             failed: true,
           });
         }
@@ -168,7 +169,7 @@ export function AssignedDeliveries() {
     return () => {
       active = false;
     };
-  }, [requestKey, selectedStatuses]);
+  }, [requestKey]);
 
   const selectTab = useCallback(
     (key: TabKey) => {
@@ -187,12 +188,12 @@ export function AssignedDeliveries() {
 
   const emptyState = {
     all: {
-      title: "No deliveries assigned today",
-      description: "New deliveries assigned to you today will appear here.",
+      title: "No assigned deliveries",
+      description: "New deliveries assigned to you will appear here.",
     },
     pending: {
       title: "No deliveries waiting for pickup",
-      description: "You're all caught up on pickups for today.",
+      description: "You're all caught up on assigned pickups.",
     },
     "in-progress": {
       title: "No deliveries in progress",
@@ -207,12 +208,12 @@ export function AssignedDeliveries() {
   return (
     <div className="mx-auto w-full max-w-[1440px] space-y-5">
       <PageHeader
-        title="Today's Deliveries"
-        subtitle="Your delivery schedule for today"
+        title="Assigned Deliveries"
+        subtitle="Your assigned parcels across all delivery dates"
       />
 
       <section
-        aria-label="Today's delivery summary"
+        aria-label="Assigned delivery summary"
         className="grid grid-cols-2 gap-3 sm:grid-cols-4"
       >
         {loading && result === null ? (
@@ -297,7 +298,7 @@ export function AssignedDeliveries() {
             </div>
             <div>
               <h2 className="font-semibold text-foreground">
-                Unable to load today&apos;s deliveries
+                Unable to load assigned deliveries
               </h2>
               <p className="mt-1 text-sm text-muted-foreground">
                 Please check your connection and try again.
@@ -316,15 +317,18 @@ export function AssignedDeliveries() {
             />
           </Card>
         ) : (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {deliveries.map((delivery) => (
-              <DeliveryCard
-                key={delivery.parcel_id}
-                delivery={delivery}
-                onViewDetails={setSelectedDeliveryId}
-              />
-            ))}
-          </div>
+          <>
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+              {assignedPage.items.map((delivery) => (
+                <DeliveryCard
+                  key={delivery.parcel_id}
+                  delivery={delivery}
+                  onViewDetails={setSelectedDeliveryId}
+                />
+              ))}
+            </div>
+            <CourierPagination {...assignedPage} label="Assigned delivery pages" />
+          </>
         )}
       </div>
       {selectedDeliveryId !== null && (
