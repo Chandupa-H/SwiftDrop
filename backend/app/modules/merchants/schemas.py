@@ -262,6 +262,7 @@ class MerchantOrderCreate(MerchantOrderBase):
 
 class MerchantOrderResponse(BaseModel):
     """Full order object matching frontend MerchantOrder interface."""
+    pickup_address: Optional[str] = Field(default=None, alias="pickupAddress")
     id: str
     tracking_number: str = Field(..., alias="trackingNumber", serialization_alias="trackingNumber")
     recipient_name: str = Field(..., alias="recipientName", serialization_alias="recipientName")

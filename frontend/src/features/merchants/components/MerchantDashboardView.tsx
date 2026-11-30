@@ -59,10 +59,8 @@ export function MerchantDashboardView() {
   // Dynamic Merchant details resolution (from login/registration or API)
   const [merchantProfile, setMerchantProfile] = useState<{
     businessName: string;
-    businessAddress: string;
   }>({
     businessName: "Merchant Portal",
-    businessAddress: "Colombo, Sri Lanka",
   });
 
   useEffect(() => {
@@ -87,7 +85,6 @@ export function MerchantDashboardView() {
       if (parsed.business_name) {
         setMerchantProfile({
           businessName: parsed.business_name,
-          businessAddress: parsed.business_address || "Colombo, Sri Lanka",
         });
       }
       if (parsed.merchant_id) {
@@ -336,7 +333,6 @@ export function MerchantDashboardView() {
 
       {activeTab === "create" && (
         <CreateOrderTab
-          merchantId={merchantId}
           onOrderCreated={handleOrderCreated}
           onCancel={() => handleTabChange("orders")}
         />
@@ -370,7 +366,6 @@ export function MerchantDashboardView() {
         order={selectedOrder}
         onClose={() => setSelectedOrderId(null)}
         merchantName={merchantProfile.businessName}
-        merchantAddress={merchantProfile.businessAddress}
       />
     </div>
   );

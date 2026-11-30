@@ -87,10 +87,7 @@ class CourierService:
             parcel_id=row["parcel_id"],
             tracking_number=row["tracking_number"],
             status=row["status"],
-            pickup_address=row["pickup_address"]
-            or ", ".join(
-                part for part in (row["sender_address"], row["sender_city"]) if part
-            ),
+            pickup_address=row["pickup_address"],
             dropoff_address=", ".join(
                 part for part in (row["delivery_address"], row["delivery_city"]) if part
             ),

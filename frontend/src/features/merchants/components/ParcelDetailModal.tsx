@@ -17,14 +17,12 @@ interface ParcelDetailModalProps {
   order: MerchantOrder | null;
   onClose: () => void;
   merchantName?: string;
-  merchantAddress?: string;
 }
 
 export function ParcelDetailModal({
   order,
   onClose,
   merchantName,
-  merchantAddress,
 }: ParcelDetailModalProps) {
   const [showReceipt, setShowReceipt] = useState(false);
 
@@ -129,7 +127,7 @@ export function ParcelDetailModal({
                     {merchantName || "NexDrop Merchant Partner"}
                   </strong>
                   <p className="text-gray-600">
-                    {merchantAddress || "Colombo, Sri Lanka"}
+                    {order.pickupAddress || "Pickup address unavailable"}
                   </p>
                 </div>
                 <div>

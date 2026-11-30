@@ -7,6 +7,7 @@ export interface MerchantOrder {
   trackingNumber: string;
   recipientName: string;
   recipientPhone: string;
+  pickupAddress?: string | null;
   deliveryAddress: string;
   deliveryCity: string;
   status: OrderStatus;

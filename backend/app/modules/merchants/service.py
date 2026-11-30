@@ -1,3 +1,5 @@
+from fastapi import HTTPException
+
 import hashlib
 import hmac
 import secrets
@@ -31,6 +33,13 @@ from app.modules.users.repository import UserRepository
 from app.modules.webhooks import service as webhooks
 
 logger = logging.getLogger(__name__)
+
+
+def merchant_pickup_address(merchant: Merchant) -> str:
+    address = (merchant.business_address or "").strip()
+    if not address:
+        raise HTTPException(422, "Add a Business Address to your merchant profile before booking a pickup.")
+    return address
 
 
 # ---------------------------------------------------------------------------
@@ -419,6 +428,7 @@ class MerchantService:
             trackingNumber=p.tracking_number,
             recipientName=p.recipient_name,
             recipientPhone=p.recipient_phone,
+            pickupAddress=p.pickup_address,
             deliveryAddress=p.delivery_address,
             deliveryCity=p.delivery_city,
             status=order_status,
@@ -543,6 +553,7 @@ class MerchantService:
         self,
         merchant_id: str,
         payload: MerchantOrderCreate,
+        merchant: Optional[Merchant] = None,
     ) -> MerchantOrderResponse:
         """
         Create a new delivery order.
@@ -554,25 +565,20 @@ class MerchantService:
         order_id = f"ord-{int(datetime.now().timestamp() * 1000)}"
         now_iso = datetime.now(timezone.utc).isoformat()
 
-        # Lookup merchant details for sender_id and pickup_address
-        merchant_record = await self.get_merchant_by_identifier(merchant_id)
-        # Prefer the DB-resolved merchant record ID over mock resolution
-        numeric_merchant_id = (
-            merchant_record.get("id")
-            if merchant_record
-            else self._resolve_merchant_id(merchant_id)
-        )
-
-        sender_id = (
-            (merchant_record.get("user_id") or numeric_merchant_id or 1)
-            if merchant_record
-            else (numeric_merchant_id or 1)
-        )
-        pickup_address = (
-            merchant_record.get("business_address")
-            if merchant_record
-            else "Colombo, Sri Lanka"
-        )
+        if merchant is not None and self.repository is None:
+            raise HTTPException(503, "A database connection is required to create a delivery.")
+        if merchant is None and self.repository:
+            merchant = await self.repository.get_by_id(int(merchant_id))
+            if merchant is None:
+                raise HTTPException(404, "Merchant profile was not found.")
+        if merchant is not None:
+            numeric_merchant_id = merchant.id
+            sender_id = merchant.user_id
+            pickup_address = merchant_pickup_address(merchant)
+        else:
+            # In-memory demo orders are never dispatched to couriers.
+            numeric_merchant_id = self._resolve_merchant_id(merchant_id)
+            pickup_address = None
 
         # Persist to PostgreSQL parcels table
         if self.repository and self.repository.session:
@@ -608,6 +614,7 @@ class MerchantService:
         order_dict: Dict[str, Any] = {
             "id": order_id,
             "merchant_id": numeric_merchant_id,
+            "pickup_address": pickup_address,
             "tracking_number": tracking_number,
             "recipient_name": payload.recipient_name.strip(),
             "recipient_phone": payload.recipient_phone.strip(),

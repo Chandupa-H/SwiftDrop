@@ -73,7 +73,7 @@ function toLatLng(point: Point): LatLng {
 }
 
 function formatCoordinates(point: Point | null): string {
-  return point ? `${point.lat.toFixed(5)}, ${point.lng.toFixed(5)}` : "Not available";
+  return point ? `${point.lat.toFixed(5)}, ${point.lng.toFixed(5)}` : "Coordinates unavailable";
 }
 
 function markerIcon(label: string, color: string): L.DivIcon {
@@ -414,6 +414,7 @@ export function DeliveryMapPanel({ tracking, onRoutePath }: DeliveryMapPanelProp
   const [routingState, setRoutingState] = useState<RoutingState>(EMPTY_ROUTING_STATE);
   const retryRef = useRef<(() => void) | null>(null);
   const terminal = status === "delivered" || status === "cancelled";
+  const destinationAddress = tracking.next_destination?.address?.trim();
   const actionLabel = terminal
     ? status === "delivered"
       ? "Delivery completed"
@@ -517,6 +518,16 @@ export function DeliveryMapPanel({ tracking, onRoutePath }: DeliveryMapPanelProp
             <p className="text-xs text-muted-foreground">Finding route…</p>
           )}
         </div>
+        {!terminal && !destination && destinationAddress && destinationAddress !== "Address unavailable" && (
+          <a
+            className="text-sm font-medium text-primary underline"
+            href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destinationAddress)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Open directions to {status === "pending" ? "pickup" : "drop-off"}
+          </a>
+        )}
         {routingState.failed && !terminal && (
           <div className="flex items-center gap-2">
             <p className="text-xs text-destructive">Route unavailable.</p>

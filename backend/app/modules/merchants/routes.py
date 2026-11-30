@@ -41,7 +41,7 @@ from app.modules.merchants.schemas import (
     MerchantDashboardSummaryResponse,
 )
 from app.modules.merchants.repository import MerchantRepository
-from app.modules.merchants.service import MerchantService
+from app.modules.merchants.service import MerchantService, merchant_pickup_address
 from app.modules.merchants.security import (
     get_authenticated_merchant,
     generate_oauth_token,
@@ -466,10 +466,11 @@ async def list_merchant_orders(
 )
 async def create_merchant_order(
     payload: MerchantOrderCreate,
+    merchant: Merchant = Depends(get_authenticated_merchant_profile),
     owner: int = Depends(owned_merchant_id),
     service: MerchantService = Depends(get_merchant_service),
 ) -> MerchantOrderResponse:
-    return await service.create_order(merchant_id=str(owner), payload=payload)
+    return await service.create_order(merchant_id=str(owner), payload=payload, merchant=merchant)
 
 
 @router.get(
@@ -688,7 +689,7 @@ async def create_delivery_via_api(
         recipient_phone=payload.recipient_phone.strip(),
         delivery_address=payload.delivery_address.strip(),
         delivery_city=payload.delivery_city.strip(),
-        pickup_address=merchant.business_address,
+        pickup_address=merchant_pickup_address(merchant),
         weight_kg=float(payload.weight_kg),
         dimensions=payload.dimensions or "20x15x10 cm",
         status=ParcelStatus.PENDING,
