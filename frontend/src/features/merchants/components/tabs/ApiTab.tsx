@@ -20,14 +20,18 @@ export function ApiTab({ merchantId, credentials, onKeyRegenerated }: ApiTabProp
   const [isRegenerating, setIsRegenerating] = useState(false);
   const [isDocsOpen, setIsDocsOpen] = useState(false);
 
+  const [keyError, setKeyError] = useState("");
+  const deliveriesUrl = (process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000/api/v1").replace(/\/$/, "") + "/merchants/deliveries";
+
   const handleRegenerate = async (keyType: "live" | "test") => {
     if (!confirm(`Are you sure you want to regenerate your ${keyType} API key? Existing integrations will stop working until updated.`)) return;
+    setKeyError("");
     setIsRegenerating(true);
     try {
       const updated = await apiClient.regenerateApiKey(merchantId || "me", keyType);
       if (onKeyRegenerated) onKeyRegenerated(updated);
-    } catch {
-      // offline fallback
+    } catch (error) {
+      setKeyError(error instanceof Error ? error.message : "Could not regenerate this API key.");
     } finally {
       setIsRegenerating(false);
     }
@@ -39,7 +43,7 @@ export function ApiTab({ merchantId, credentials, onKeyRegenerated }: ApiTabProp
     setTimeout(() => setCopiedField(null), 2000);
   };
 
-  const curlSnippet = `curl -X POST https://api.nexdrop.com/v1/parcels \\
+  const curlSnippet = `curl -X POST ${deliveriesUrl} \\
   -H "Authorization: Bearer ${credentials.liveKey}" \\
   -H "Content-Type: application/json" \\
   -d '{
@@ -55,7 +59,7 @@ export function ApiTab({ merchantId, credentials, onKeyRegenerated }: ApiTabProp
 
   const pythonSnippet = `import requests
 
-url = "https://api.nexdrop.com/v1/parcels"
+url = "${deliveriesUrl}"
 headers = {
     "Authorization": "Bearer ${credentials.liveKey}",
     "Content-Type": "application/json"
@@ -74,7 +78,7 @@ print("Tracking ID:", response.json().get("tracking_number"))`;
 
   const nodeSnippet = `import fetch from 'node-fetch';
 
-const response = await fetch('https://api.nexdrop.com/v1/parcels', {
+const response = await fetch('${deliveriesUrl}', {
   method: 'POST',
   headers: {
     'Authorization': 'Bearer ${credentials.liveKey}',
@@ -95,6 +99,7 @@ console.log('Shipment Created:', data.tracking_number);`;
 
   return (
     <div className="space-y-6">
+      {keyError && <p role="alert" className="text-sm text-red-700">{keyError}</p>}
       {/* Overview Banner */}
       <div className="bg-white border border-[#E5E7EB] rounded-xl p-6 shadow-sm">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#E5E7EB] pb-4">
@@ -381,7 +386,7 @@ console.log('Shipment Created:', data.tracking_number);`;
                     <span className="font-mono font-bold text-xs bg-emerald-100 text-[#064E3B] px-2 py-0.5 rounded">
                       POST
                     </span>
-                    <code className="font-mono text-gray-800">/v1/parcels</code>
+                    <code className="font-mono text-gray-800">/merchants/deliveries</code>
                     <span className="text-gray-500 text-[11px]">Create a new shipment & assign tracking number</span>
                   </div>
                   <span className="text-[11px] text-gray-400">Authenticated</span>
@@ -392,7 +397,7 @@ console.log('Shipment Created:', data.tracking_number);`;
                     <span className="font-mono font-bold text-xs bg-blue-100 text-blue-800 px-2 py-0.5 rounded">
                       GET
                     </span>
-                    <code className="font-mono text-gray-800">/v1/parcels/track/&#123;tracking_number&#125;</code>
+                    <code className="font-mono text-gray-800">/merchants/deliveries/&#123;tracking_number&#125;</code>
                     <span className="text-gray-500 text-[11px]">Query live delivery status and location timeline</span>
                   </div>
                   <span className="text-[11px] text-gray-400">Public / Authenticated</span>

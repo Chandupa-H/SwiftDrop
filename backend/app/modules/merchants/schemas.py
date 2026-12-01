@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Literal
 from pydantic import BaseModel, EmailStr, ConfigDict, Field, field_validator
 from app.modules.merchants.models import ApprovalStatus
 
@@ -319,7 +319,7 @@ class ApiCredentialsResponse(BaseModel):
 
 
 class RegenerateKeyRequest(BaseModel):
-    key_type: str = "live"  # "live" | "test"
+    key_type: Literal["live", "test"] = "live"
 
 
 class WebhookConfigResponse(BaseModel):

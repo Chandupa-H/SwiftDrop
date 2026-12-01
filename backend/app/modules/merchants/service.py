@@ -135,12 +135,7 @@ class MerchantService:
 
     async def get_merchant(self, merchant_id: int) -> Optional[Merchant]:
         if self.repository:
-            try:
-                db_m = await self.repository.get_by_id(merchant_id)
-                if db_m:
-                    return db_m
-            except Exception as exc:
-                logger.warning("DB query failed, checking in-memory store: %s", exc)
+            return await self.repository.get_by_id(merchant_id)
 
         # Fallback to in-memory store
         mock = _MOCK_MERCHANTS.get(merchant_id)
@@ -166,89 +161,23 @@ class MerchantService:
         if not identifier:
             return None
 
-        # Check by email
+        if self.repository:
+            if identifier == "me":
+                identifier = self.current_user_email or ""
+            if "@" in identifier:
+                record = await self.repository.session.scalar(
+                    select(Merchant).join(User, Merchant.user_id == User.id)
+                    .where(func.lower(User.email) == identifier.strip().lower())
+                )
+            else:
+                merchant_id = self._resolve_merchant_id(identifier)
+                record = await self.repository.get_by_id(merchant_id) if merchant_id else None
+            return self._format_merchant_dict(record) if record else None
+
         if "@" in identifier:
-            ident_lower = identifier.lower().strip()
-            for m in _MOCK_MERCHANTS.values():
-                if m.get("email", "").lower() == ident_lower:
-                    return m
-            if self.repository:
-                try:
-                    user_repo = UserRepository(self.repository.session)
-                    user = await user_repo.get_by_email(ident_lower)
-                    if user:
-                        db_m = await self.repository.get_by_user_id(user.id)
-                        if db_m:
-                            return self._format_merchant_dict(db_m)
-                except Exception:
-                    pass
-                # Fallback: direct JOIN on merchants → users by email (handles
-                # case where the backend users row exists but is_active=False
-                # or was stored with a slightly different casing)
-                try:
-                    stmt = (
-                        select(Merchant)
-                        .join(User, Merchant.user_id == User.id)
-                        .where(func.lower(User.email) == ident_lower)
-                    )
-                    res = await self.repository.session.execute(stmt)
-                    db_m = res.scalars().first()
-                    if db_m:
-                        return self._format_merchant_dict(db_m)
-                except Exception:
-                    pass
-            return None
-
-        # Check by code
-        ident_upper = identifier.upper().strip()
-        for m in _MOCK_MERCHANTS.values():
-            if m.get("merchant_code") == ident_upper:
-                return m
-
-        numeric_id = self._resolve_merchant_id(identifier)
-
-        # Check DB first — the mock store may have stale / fake IDs
-        if self.repository and numeric_id:
-            try:
-                db_m = await self.repository.get_by_id(numeric_id)
-                if db_m:
-                    return self._format_merchant_dict(db_m)
-            except Exception:
-                pass
-
-        # For "me", resolve by authenticated user's email first
-        if identifier == "me":
-            if self.current_user_email and self.repository:
-                try:
-                    user_repo = UserRepository(self.repository.session)
-                    user = await user_repo.get_by_email(self.current_user_email.strip().lower())
-                    if user:
-                        db_m = await self.repository.get_by_user_id(user.id)
-                        if db_m:
-                            return self._format_merchant_dict(db_m)
-                except Exception:
-                    pass
-
-            # Fallback if no email token available: try to find latest merchant in DB
-            if self.repository:
-                try:
-                    from sqlalchemy import select as _sel
-                    stmt = _sel(Merchant).order_by(Merchant.id.desc()).limit(1)
-                    res = await self.repository.session.execute(stmt)
-                    db_m = res.scalars().first()
-                    if db_m:
-                        return self._format_merchant_dict(db_m)
-                except Exception:
-                    pass
-
-        # Fallback to in-memory mock store
-        if numeric_id and numeric_id in _MOCK_MERCHANTS:
-            return _MOCK_MERCHANTS[numeric_id]
-
-        if identifier == "me" and _MOCK_MERCHANTS:
-            return list(_MOCK_MERCHANTS.values())[-1]
-
-        return None
+            return next((m for m in _MOCK_MERCHANTS.values()
+                         if m.get("email", "").lower() == identifier.strip().lower()), None)
+        return _MOCK_MERCHANTS.get(self._resolve_merchant_id(identifier))
 
     async def register_merchant(
         self,
@@ -355,26 +284,27 @@ class MerchantService:
 
     async def list_merchants(self, skip: int = 0, limit: int = 100) -> List[Any]:
         if self.repository:
-            try:
-                db_list = await self.repository.list_all(skip=skip, limit=limit)
-                if db_list:
-                    return db_list
-            except Exception:
-                pass
+            return await self.repository.list_all(skip=skip, limit=limit)
         return list(_MOCK_MERCHANTS.values())[skip : skip + limit]
 
     async def get_pending_merchants(self, skip: int = 0, limit: int = 100) -> List[Any]:
         if self.repository:
-            try:
-                db_list = await self.repository.get_by_approval_status(ApprovalStatus.PENDING, skip=skip, limit=limit)
-                if db_list:
-                    return db_list
-            except Exception:
-                pass
+            return await self.repository.get_by_approval_status(ApprovalStatus.PENDING, skip=skip, limit=limit)
         return [
             m for m in _MOCK_MERCHANTS.values()
             if m.get("approval_status") == ApprovalStatus.PENDING
         ][skip : skip + limit]
+
+    @staticmethod
+    def _ensure_credentials(merchant: Merchant) -> None:
+        if not merchant.api_key:
+            merchant.api_key = f"nd_live_{secrets.token_hex(20)}"
+        if not merchant.test_api_key:
+            merchant.test_api_key = f"nd_test_{secrets.token_hex(20)}"
+        if not merchant.client_id:
+            merchant.client_id = f"nexdrop_app_{merchant.id}"
+        if not merchant.client_secret:
+            merchant.client_secret = secrets.token_urlsafe(32)
 
     async def approve_merchant(
         self,
@@ -383,6 +313,19 @@ class MerchantService:
         rejection_reason: Optional[str] = None,
         session: Optional[AsyncSession] = None,
     ) -> Any:
+        if session and self.repository:
+            merchant = await session.scalar(select(Merchant).where(
+                Merchant.id == merchant_id
+            ).with_for_update())
+            if merchant is None:
+                raise ValueError("Merchant application was not found.")
+            if status == ApprovalStatus.APPROVED:
+                user = await UserRepository(session).get_by_id(merchant.user_id)
+                if user:
+                    user.is_active = True
+                self._ensure_credentials(merchant)
+            return await self.repository.update_approval(merchant, status, rejection_reason)
+
         # Update in-memory record
         if merchant_id in _MOCK_MERCHANTS:
             _MOCK_MERCHANTS[merchant_id]["approval_status"] = status
@@ -390,23 +333,6 @@ class MerchantService:
                 _MOCK_MERCHANTS[merchant_id]["rejection_reason"] = rejection_reason
             if status == ApprovalStatus.APPROVED and not _MOCK_MERCHANTS[merchant_id].get("live_key"):
                 _MOCK_MERCHANTS[merchant_id]["live_key"] = f"nd_live_{secrets.token_hex(16)}"
-
-        # If DB session is provided, also update DB
-        if session and self.repository:
-            try:
-                db_m = await self.repository.get_by_id(merchant_id)
-                if db_m:
-                    if status == ApprovalStatus.APPROVED:
-                        user_repo = UserRepository(session)
-                        user = await user_repo.get_by_id(db_m.user_id)
-                        if user:
-                            user.is_active = True
-                            session.add(user)
-                        if not db_m.api_key:
-                            db_m.api_key = f"nd_live_{secrets.token_hex(16)}"
-                    return await self.repository.update_approval(db_m, status, rejection_reason)
-            except Exception as exc:
-                logger.warning("DB approval update skipped: %s", exc)
 
         return await self.get_merchant(merchant_id)
 
@@ -457,48 +383,36 @@ class MerchantService:
         Queries PostgreSQL parcels table first when DB session is active,
         falling back to in-memory mock store.
         """
-        merchant_record = await self.get_merchant_by_identifier(merchant_id)
-        numeric_id = (
-            merchant_record.get("id")
-            if merchant_record
-            else self._resolve_merchant_id(merchant_id)
-        )
-
+        numeric_id = self._resolve_merchant_id(merchant_id)
+        if numeric_id is None:
+            return []
         if self.repository and self.repository.session:
-            try:
-                stmt = select(Parcel)
-                if numeric_id is not None:
-                    stmt = stmt.where(Parcel.merchant_id == numeric_id)
-                elif merchant_record and merchant_record.get("id"):
-                    stmt = stmt.where(Parcel.merchant_id == merchant_record["id"])
+            stmt = select(Parcel).where(Parcel.merchant_id == numeric_id)
 
-                if status and status.lower() != "all":
-                    st = status.lower()
-                    if st == "created":
-                        stmt = stmt.where(Parcel.status == ParcelStatus.PENDING)
-                    else:
-                        stmt = stmt.where(func.lower(cast(Parcel.status, String)) == st)
+            if status and status.lower() != "all":
+                st = status.lower()
+                if st == "created":
+                    stmt = stmt.where(Parcel.status == ParcelStatus.PENDING)
+                else:
+                    stmt = stmt.where(func.lower(cast(Parcel.status, String)) == st)
 
-                if search and search.strip():
-                    term = f"%{search.strip().lower()}%"
-                    stmt = stmt.where(
-                        or_(
-                            func.lower(Parcel.tracking_number).like(term),
-                            func.lower(Parcel.recipient_name).like(term),
-                            func.lower(Parcel.delivery_city).like(term),
-                            func.lower(Parcel.recipient_phone).like(term),
-                            func.lower(Parcel.delivery_address).like(term),
-                        )
+            if search and search.strip():
+                term = f"%{search.strip().lower()}%"
+                stmt = stmt.where(
+                    or_(
+                        func.lower(Parcel.tracking_number).like(term),
+                        func.lower(Parcel.recipient_name).like(term),
+                        func.lower(Parcel.delivery_city).like(term),
+                        func.lower(Parcel.recipient_phone).like(term),
+                        func.lower(Parcel.delivery_address).like(term),
                     )
+                )
 
-                stmt = stmt.order_by(Parcel.created_at.desc()).offset(skip).limit(limit)
-                res = await self.repository.session.execute(stmt)
-                db_parcels = res.scalars().all()
-                # Return isolated DB parcels for this merchant (even if empty [])
-                return [self._parcel_to_order_response(p) for p in db_parcels]
-            except Exception as exc:
-                logger.warning("DB get_orders query failed, falling back to mock: %s", exc)
-
+            stmt = stmt.order_by(Parcel.created_at.desc()).offset(skip).limit(limit)
+            res = await self.repository.session.execute(stmt)
+            db_parcels = res.scalars().all()
+            # Return isolated DB parcels for this merchant (even if empty [])
+            return [self._parcel_to_order_response(p) for p in db_parcels]
         # Fallback to in-memory mock store only when DB is offline
         orders = [
             o for o in _MOCK_ORDERS
@@ -527,24 +441,23 @@ class MerchantService:
     async def get_order_by_id_or_tracking(
         self,
         order_id_or_tracking: str,
+        owner: int,
     ) -> Optional[MerchantOrderResponse]:
         """Get single order by internal order ID or tracking number."""
         q = order_id_or_tracking.strip()
         if self.repository and self.repository.session:
-            try:
-                conds = [func.lower(Parcel.tracking_number) == q.lower()]
-                if q.isdigit():
-                    conds.append(Parcel.id == int(q))
-                stmt = select(Parcel).where(or_(*conds))
-                res = await self.repository.session.execute(stmt)
-                db_p = res.scalars().first()
-                if db_p:
-                    return self._parcel_to_order_response(db_p)
-            except Exception as exc:
-                logger.warning("DB get_order_by_id_or_tracking failed: %s", exc)
+            conds = [func.lower(Parcel.tracking_number) == q.lower()]
+            if q.isdigit():
+                conds.append(Parcel.id == int(q))
+            parcel = await self.repository.session.scalar(
+                select(Parcel).where(Parcel.merchant_id == owner, or_(*conds))
+            )
+            return self._parcel_to_order_response(parcel) if parcel else None
 
         q_lower = q.lower()
         for o in _MOCK_ORDERS:
+            if o.get("merchant_id") != owner:
+                continue
             if o["id"].lower() == q_lower or o["tracking_number"].lower() == q_lower:
                 return MerchantOrderResponse(**o)
         return None
@@ -643,11 +556,16 @@ class MerchantService:
         self,
         order_id_or_tracking: str,
         payload: MerchantOrderStatusUpdate,
+        owner: Optional[int] = None,
     ) -> Optional[MerchantOrderResponse]:
         """Update a local demo order. Persisted parcel status belongs to delivery operations."""
         q = order_id_or_tracking.strip().lower()
+        if self.repository:
+            return None
         target: Optional[Dict[str, Any]] = None
         for o in _MOCK_ORDERS:
+            if owner is not None and o.get("merchant_id") != owner:
+                continue
             if o["id"].lower() == q or o["tracking_number"].lower() == q:
                 target = o
                 break
@@ -699,7 +617,7 @@ class MerchantService:
         merchant = await self.get_merchant_by_identifier(merchant_id)
         kpis = await self.get_kpis(merchant_id)
         orders_resp = await self.get_orders(merchant_id=merchant_id, limit=6)
-        recent_orders = orders_resp if orders_resp else [MerchantOrderResponse(**o) for o in _MOCK_ORDERS[:6]]
+        recent_orders = orders_resp
         credentials = await self.get_credentials(merchant_id)
         config = None
         if self.repository and self.repository.session and merchant:
@@ -723,7 +641,13 @@ class MerchantService:
     # ------------------------------------------------------------------
 
     async def get_credentials(self, merchant_id: str = "me") -> ApiCredentialsResponse:
-        merchant = await self.get_merchant_by_identifier(merchant_id) or _MOCK_MERCHANTS.get(1)
+        if self.repository:
+            record = await self._locked_credentials(merchant_id)
+            self._ensure_credentials(record)
+            await self.repository.session.flush()
+            merchant = self._format_merchant_dict(record)
+        else:
+            merchant = await self.get_merchant_by_identifier(merchant_id)
         if not merchant:
             return ApiCredentialsResponse(
                 merchant_id="",
@@ -746,7 +670,27 @@ class MerchantService:
             used_today=merchant.get("used_today", 0),
         )
 
+    async def _locked_credentials(self, merchant_id: str) -> Merchant:
+        record = await self.repository.session.scalar(
+            select(Merchant).where(Merchant.id == int(merchant_id))
+            .with_for_update().execution_options(populate_existing=True)
+        )
+        if record is None or record.approval_status != ApprovalStatus.APPROVED:
+            raise HTTPException(403, "Approved merchant account required.")
+        return record
+
     async def regenerate_key(self, merchant_id: str = "me", key_type: str = "live") -> ApiCredentialsResponse:
+        if key_type not in {"live", "test"}:
+            raise HTTPException(422, "Unknown API key type.")
+        if self.repository:
+            record = await self._locked_credentials(merchant_id)
+            token = f"nd_{key_type}_{secrets.token_hex(20)}"
+            if key_type == "live":
+                record.api_key = token
+            else:
+                record.test_api_key = token
+            await self.repository.session.flush()
+            return await self.get_credentials(merchant_id)
         merchant = await self.get_merchant_by_identifier(merchant_id) or _MOCK_MERCHANTS.get(1)
         if not merchant:
             return await self.get_credentials(merchant_id)
