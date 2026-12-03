@@ -61,7 +61,14 @@ export function LoginView() {
       } else {
         supabase.auth.getUser().then(async ({ data }) => {
           if (data.user) {
-            if (data.user.email) {
+            const rawRole =
+              (data.user.app_metadata?.role as string | undefined) ||
+              (data.user.user_metadata?.role as string | undefined);
+            const knownRole =
+              rawRole && !["authenticated", "anon"].includes(rawRole.toLowerCase())
+                ? rawRole.trim().toLowerCase()
+                : null;
+            if (data.user.email && (!knownRole || knownRole === "merchant")) {
               try {
                 const statusData = await apiClient.getMerchantStatus(data.user.email);
                 if (statusData?.merchant_id) {

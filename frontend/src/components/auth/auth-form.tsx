@@ -89,7 +89,14 @@ export function AuthForm({
 
         if (data.session) {
           const userEmail = data.user?.email || email;
-          if (userEmail) {
+          const rawRole =
+            (data.user?.app_metadata?.role as string | undefined) ||
+            (data.user?.user_metadata?.role as string | undefined);
+          const knownRole =
+            rawRole && !["authenticated", "anon"].includes(rawRole.toLowerCase())
+              ? rawRole.trim().toLowerCase()
+              : null;
+          if (userEmail && (!knownRole || knownRole === "merchant")) {
             try {
               const statusData = await apiClient.getMerchantStatus(userEmail);
               if (statusData?.merchant_id) {
