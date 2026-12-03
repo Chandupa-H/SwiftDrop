@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const { getSession } = vi.hoisted(() => ({ getSession: vi.fn() }));
 
 vi.mock("@/lib/supabase/client", () => ({
+  createSupabaseBrowserClient: () => ({ auth: { getSession } }),
   supabase: { auth: { getSession } },
 }));
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import { DashboardSidebar } from "./dashboard-sidebar";
 import { DashboardTopbar } from "./dashboard-topbar";
 import { MobileNav } from "./mobile-nav";
@@ -33,26 +33,32 @@ export function DashboardShell({
         Skip to content
       </a>
 
-      <DashboardSidebar config={config} />
-      <MobileNav
-        config={config}
-        open={mobileMenuOpen}
-        onClose={() => setMobileMenuOpen(false)}
-      />
+      <Suspense fallback={null}>
+        <DashboardSidebar config={config} />
+        <MobileNav
+          config={config}
+          open={mobileMenuOpen}
+          onClose={() => setMobileMenuOpen(false)}
+        />
+      </Suspense>
 
       <div className="dashboard-main-column">
-        <DashboardTopbar
-          config={config}
-          userSlot={userSlot}
-          notificationSlot={notificationSlot}
-          unreadNotifications={unreadNotifications}
-          mobileMenuOpen={mobileMenuOpen}
-          onMenuOpen={() => setMobileMenuOpen(true)}
-        />
+        <Suspense fallback={null}>
+          <DashboardTopbar
+            config={config}
+            userSlot={userSlot}
+            notificationSlot={notificationSlot}
+            unreadNotifications={unreadNotifications}
+            mobileMenuOpen={mobileMenuOpen}
+            onMenuOpen={() => setMobileMenuOpen(true)}
+          />
+        </Suspense>
         <main id="main-content" className="dashboard-page-scroll">
           <PageContainer>{children}</PageContainer>
         </main>
-        <MobileTabBar config={config} />
+        <Suspense fallback={null}>
+          <MobileTabBar config={config} />
+        </Suspense>
       </div>
     </div>
   );

@@ -5,6 +5,21 @@ Tests the customer data API with invariant validation and parcel lifecycle rules
 
 import pytest
 from httpx import AsyncClient
+from app.main import app
+from app.db.session import get_optional_db
+
+
+@pytest.fixture(autouse=True)
+def use_offline_customer_mode():
+    """Run customer fallback tests in offline mode regardless of DATABASE_URL."""
+    async def _no_db():
+        yield None
+
+    app.dependency_overrides[get_optional_db] = _no_db
+    try:
+        yield
+    finally:
+        app.dependency_overrides.pop(get_optional_db, None)
 
 
 @pytest.mark.asyncio

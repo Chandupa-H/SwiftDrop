@@ -1,0 +1,181 @@
+name: NexDrop CI
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-ci:
+    name: Backend (Migrations & Tests)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: nexdrop
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d nexdrop"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Check Python syntax
+        working-directory: backend
+        run: python -m compileall -q app tests
+
+      - name: Verify single Alembic head and apply migrations
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/nexdrop
+        run: |
+          HEAD_COUNT=$(alembic heads | grep -c "(head)")
+          if [ "$HEAD_COUNT" -ne 1 ]; then
+            echo "Expected 1 Alembic head, found $HEAD_COUNT"
+            alembic heads
+            exit 1
+          fi
+          alembic upgrade head
+
+      - name: Run backend test suite
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/nexdrop
+          ENVIRONMENT: test
+          DEBUG: "False"
+        run: |
+          # Ignore legacy pre-DB mock courier test files superseded by
+          # test_courier_deliveries.py and test_merchant_webhook_flow.py.
+          pytest tests \
+            --ignore=tests/test_courier.py \
+            --ignore=tests/test_courier_delivery_result.py \
+            -v
+
+  frontend-ci:
+    name: Frontend (Lint, Types, Tests & Build)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci --legacy-peer-deps
+
+      - name: Run ESLint
+        working-directory: frontend
+        run: npm run lint
+
+      - name: Run TypeScript type check
+        working-directory: frontend
+        run: npx tsc --noEmit
+
+      - name: Run Vitest unit tests
+        working-directory: frontend
+        run: npm test
+
+      - name: Run Next.js production build
+        working-directory: frontend
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:8000/api/v1
+          NEXT_PUBLIC_SUPABASE_URL: https://placeholder.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder-anon-key
+          NEXT_PUBLIC_ROUTING_BASE_URL: https://router.project-osrm.org
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: npm run build
+
+  docker-verify:
+    name: Docker (Build & Full-Stack Smoke Test)
+    runs-on: ubuntu-latest
+    needs: [backend-ci, frontend-ci]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Docker Compose configuration
+        run: docker compose config -q
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build backend Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile
+          load: true
+          tags: nexdrop-backend:latest
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,scope=backend,mode=max
+
+      - name: Build frontend Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          file: ./frontend/Dockerfile
+          load: true
+          tags: nexdrop-frontend:latest
+          build-args: |
+            NEXT_PUBLIC_API_URL=http://localhost:8000/api/v1
+            NEXT_PUBLIC_SUPABASE_URL=https://placeholder.supabase.co
+            NEXT_PUBLIC_SUPABASE_ANON_KEY=placeholder-anon-key
+            NEXT_PUBLIC_ROUTING_BASE_URL=https://router.project-osrm.org
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,scope=frontend,mode=max
+
+      - name: Start full stack and run smoke tests
+        run: |
+          docker compose up -d --no-build --wait
+          docker compose ps
+          curl -fsS http://127.0.0.1:8000/api/v1/health
+          echo ""
+          HTTP_STATUS=$(curl -sS -o /dev/null -w "%{http_code}" http://127.0.0.1:3000)
+          echo "Frontend HTTP status: $HTTP_STATUS"
+          test "$HTTP_STATUS" -lt 500
+
+      - name: Print container logs on failure
+        if: failure()
+        run: docker compose logs --tail=100
+
+      - name: Tear down Docker Compose stack
+        if: always()
+        run: docker compose down -v

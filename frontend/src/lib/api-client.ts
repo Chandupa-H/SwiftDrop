@@ -72,7 +72,9 @@ async function request<T>(
   // The two previous blocks (courier-specific + general) both called
   // getSession() independently, doubling the async latency before the
   // actual fetch could start.
-  if (typeof window !== "undefined" && !headers.has("Authorization")) {
+  const endpointPath = endpoint.split("?")[0];
+  const isPublicEndpoint = endpointPath === "/health";
+  if (typeof window !== "undefined" && !isPublicEndpoint && !headers.has("Authorization")) {
     try {
       const { createSupabaseBrowserClient } = await import("@/lib/supabase/client");
       const {
@@ -80,7 +82,6 @@ async function request<T>(
         error,
       } = await createSupabaseBrowserClient().auth.getSession();
       if (error) {
-        const endpointPath = endpoint.split("?")[0];
         const requiresCourierAuth =
           endpointPath.startsWith("/courier/") ||
           /^\/deliveries\/[^/]+\/tracking$/.test(endpointPath);
