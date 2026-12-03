@@ -7,11 +7,13 @@ from sqlalchemy import (
     String,
     Integer,
     Float,
+    Boolean,
     Enum,
     Text,
     DateTime,
     ForeignKey,
     Index,
+    Boolean,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -53,7 +55,13 @@ class Parcel(Base, TimestampMixin):
         String(64), unique=True, index=True, nullable=False
     )
     sender_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    merchant_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("merchants.id"), nullable=True
+    )
     recipient_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    delivery_recipient_name: Mapped[Optional[str]] = mapped_column(
+        String(255), nullable=True
+    )
     recipient_phone: Mapped[str] = mapped_column(String(32), nullable=False)
     delivery_address: Mapped[str] = mapped_column(String(255), nullable=False)
     delivery_city: Mapped[str] = mapped_column(String(100), nullable=False)
@@ -79,8 +87,22 @@ class Parcel(Base, TimestampMixin):
         nullable=False,
     )
 
+    cod_amount: Mapped[float] = mapped_column(
+        Float, default=0.0, nullable=False
+    )
+    is_prepaid: Mapped[bool] = mapped_column(
+        Boolean, default=True, nullable=False
+    )
+
     special_instructions: Mapped[Optional[str]] = mapped_column(
         Text, nullable=True
+    )
+
+    delivery_passcode: Mapped[Optional[str]] = mapped_column(
+        String(16), nullable=True
+    )
+    delivery_passcode_verified: Mapped[bool] = mapped_column(
+        Boolean, default=False, nullable=False
     )
 
     # Delivery history branch
@@ -117,6 +139,12 @@ class ParcelStatusHistory(Base):
             "parcel_id",
             "occurred_at",
         ),
+        Index(
+            "ix_parcel_status_history_parcel_status_occurred",
+            "parcel_id",
+            "status",
+            "occurred_at",
+        ),
     )
 
     id: Mapped[int] = mapped_column(
@@ -144,6 +172,10 @@ class ParcelStatusHistory(Base):
 
     proof_reference: Mapped[Optional[str]] = mapped_column(
         String(512), nullable=True
+    )
+
+    proof_public_id: Mapped[Optional[str]] = mapped_column(
+        String(255), nullable=True
     )
 
     actor: Mapped[Optional[str]] = mapped_column(

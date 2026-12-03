@@ -5,8 +5,8 @@ import {
 } from "@/features/couriers/components/AssignedDeliveries";
 
 export const metadata = {
-  title: "Today's Assigned Deliveries — NexDrop",
-  description: "View and filter the deliveries assigned to you today.",
+  title: "Assigned Deliveries — NexDrop",
+  description: "View and filter the deliveries assigned to you.",
 };
 
 export default function CourierDeliveriesPage() {

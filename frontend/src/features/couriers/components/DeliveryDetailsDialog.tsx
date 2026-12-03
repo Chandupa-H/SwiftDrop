@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import {
   AlertCircle,
+  ArrowLeft,
+  Camera,
   CheckCircle2,
   Clock3,
   MapPin,
@@ -18,9 +20,11 @@ import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   getCourierTracking,
-  isDevelopmentCourierMockEnabled,
   postCourierLocation,
   updateCourierDeliveryStatus,
+  uploadDeliveryProof,
+  submitSuccessfulDelivery,
+  submitFailedDelivery,
 } from "../api/courier.api";
 import type { DeliveryTrackingDTO } from "../api/courier.dto";
 import type { DeliveryStatus } from "../types";
@@ -35,13 +39,13 @@ const DeliveryMapPanel = dynamic(
   }
 );
 
+/** For statuses before out_for_delivery — simple single-step button */
 const nextAction: Partial<
   Record<DeliveryStatus, { status: DeliveryStatus; label: string }>
 > = {
   pending: { status: "picked_up", label: "Mark as Picked Up" },
   picked_up: { status: "in_transit", label: "Mark as In Transit" },
   in_transit: { status: "out_for_delivery", label: "Mark Out for Delivery" },
-  out_for_delivery: { status: "delivered", label: "Mark as Delivered" },
 };
 
 type LocationState =
@@ -49,40 +53,10 @@ type LocationState =
   | "waiting"
   | "denied"
   | "unavailable"
-  | "simulated"
   | "completed"
   | "cancelled";
 
-type Point = { lat: number; lng: number };
-
-function interpolateRoute(route: Point[]): Point[] {
-  if (route.length < 2) return route;
-  const interpolated = [route[0]];
-  const toRadians = (degrees: number) => (degrees * Math.PI) / 180;
-  for (let index = 1; index < route.length; index += 1) {
-    const start = route[index - 1];
-    const end = route[index];
-    const latitudeDelta = toRadians(end.lat - start.lat);
-    const longitudeDelta = toRadians(end.lng - start.lng);
-    const latitudeStart = toRadians(start.lat);
-    const latitudeEnd = toRadians(end.lat);
-    const haversine =
-      Math.sin(latitudeDelta / 2) ** 2 +
-      Math.cos(latitudeStart) *
-        Math.cos(latitudeEnd) *
-        Math.sin(longitudeDelta / 2) ** 2;
-    const distance = 6_371_000 * 2 * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine));
-    const steps = Math.max(1, Math.ceil(distance / 15));
-    for (let step = 1; step <= steps; step += 1) {
-      const progress = step / steps;
-      interpolated.push({
-        lat: start.lat + (end.lat - start.lat) * progress,
-        lng: start.lng + (end.lng - start.lng) * progress,
-      });
-    }
-  }
-  return interpolated;
-}
+type OutcomeChoice = "delivered" | "cancelled" | null;
 
 export function DeliveryDetailsDialog({
   deliveryId,
@@ -95,20 +69,44 @@ export function DeliveryDetailsDialog({
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const watchIdRef = useRef<number | null>(null);
-  const simulationTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const initialLoadTimerRef = useRef<number | null>(null);
   const lastLocationPostRef = useRef(0);
-  const simulationIndexRef = useRef(0);
   const mountedRef = useRef(false);
   const trackingRef = useRef<DeliveryTrackingDTO | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
   const [tracking, setTracking] = useState<DeliveryTrackingDTO | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [locationState, setLocationState] = useState<LocationState>("waiting");
   const [locationSyncError, setLocationSyncError] = useState(false);
-  const [actionError, setActionError] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  // Outcome selector state (for out_for_delivery step)
+  const [outcomeChoice, setOutcomeChoice] = useState<OutcomeChoice>(null);
+  const [proofFile, setProofFile] = useState<File | null>(null);
+  const [proofPreview, setProofPreview] = useState<string | null>(null);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [recipientName, setRecipientName] = useState("");
+  const [uploadedProof, setUploadedProof] = useState(false);
+  const [cancelReason, setCancelReason] = useState("");
+
+  // Reset outcome state whenever a new dialog opens or status changes
+  useEffect(() => {
+    setOutcomeChoice(null);
+    setProofFile(null);
+    setProofPreview(null);
+    setRecipientName("");
+    setUploadedProof(false);
+    setCancelReason("");
+    setUploadProgress(0);
+  }, [deliveryId, tracking?.delivery.status]);
+
+  useEffect(() => () => {
+    if (proofPreview) URL.revokeObjectURL(proofPreview);
+  }, [proofPreview]);
 
   const stopTracking = useCallback(() => {
     if (initialLoadTimerRef.current !== null) {
@@ -119,28 +117,19 @@ export function DeliveryDetailsDialog({
       clearInterval(pollTimerRef.current);
       pollTimerRef.current = null;
     }
-    if (simulationTimerRef.current) {
-      clearInterval(simulationTimerRef.current);
-      simulationTimerRef.current = null;
-    }
     if (watchIdRef.current !== null && navigator.geolocation) {
       navigator.geolocation.clearWatch(watchIdRef.current);
       watchIdRef.current = null;
     }
   }, []);
 
+  const requestId = useRef(0);
   const refresh = useCallback(async (showLoading = false) => {
+    const id = ++requestId.current;
     if (showLoading && mountedRef.current) setLoading(true);
     try {
-      let result = await getCourierTracking(deliveryId);
-      if (!mountedRef.current) return;
-      const current = trackingRef.current;
-      if (
-        current?.location_source === "simulated" &&
-        current.delivery.status === result.delivery.status
-      ) {
-        result = { ...result, courier_location: current.courier_location };
-      }
+      const result = await getCourierTracking(deliveryId);
+      if (!mountedRef.current || id !== requestId.current) return;
       trackingRef.current = result;
       setTracking(result);
       setError(false);
@@ -149,9 +138,9 @@ export function DeliveryDetailsDialog({
       }
     } catch (requestError) {
       console.error("Failed to load courier delivery tracking:", requestError);
-      if (mountedRef.current) setError(true);
+      if (mountedRef.current && id === requestId.current) setError(true);
     } finally {
-      if (mountedRef.current) setLoading(false);
+      if (mountedRef.current && id === requestId.current) setLoading(false);
     }
   }, [deliveryId, stopTracking]);
 
@@ -178,68 +167,6 @@ export function DeliveryDetailsDialog({
       !currentTracking ||
       ["delivered", "cancelled"].includes(currentTracking.delivery.status)
     ) return;
-
-    if (
-      isDevelopmentCourierMockEnabled() &&
-      currentTracking.location_source === "simulated"
-    ) {
-      const route = currentTracking.simulation_route ?? [];
-      const start = currentTracking.courier_location;
-      if (!start || route.length === 0) return;
-
-      if (simulationTimerRef.current) clearInterval(simulationTimerRef.current);
-      simulationIndexRef.current = 0;
-      const orderedRoute = [{ lat: start.lat, lng: start.lng }, ...route].filter(
-        (point, index, points) =>
-          index === 0 ||
-          point.lat !== points[index - 1]?.lat ||
-          point.lng !== points[index - 1]?.lng
-      );
-      const points = interpolateRoute(orderedRoute);
-      simulationTimerRef.current = setInterval(() => {
-        if (!mountedRef.current) return;
-        const current = trackingRef.current;
-        if (!current || ["delivered", "cancelled"].includes(current.delivery.status)) {
-          if (simulationTimerRef.current) clearInterval(simulationTimerRef.current);
-          simulationTimerRef.current = null;
-          return;
-        }
-        simulationIndexRef.current += 1;
-        if (simulationIndexRef.current >= points.length) {
-          if (simulationTimerRef.current) clearInterval(simulationTimerRef.current);
-          simulationTimerRef.current = null;
-          return;
-        }
-        const point = points[simulationIndexRef.current];
-        void postCourierLocation({
-          lat: point.lat,
-          lng: point.lng,
-          deliveryId,
-        })
-          .then(() => {
-            if (mountedRef.current) setLocationSyncError(false);
-          })
-          .catch((locationError: unknown) => {
-            console.error("Failed to save simulated courier location:", locationError);
-            if (mountedRef.current) setLocationSyncError(true);
-          });
-        const updated = {
-          ...current,
-          courier_location: {
-            ...current.courier_location!,
-            ...point,
-            updated_at: new Date().toISOString(),
-          },
-          location_source: "simulated" as const,
-        };
-        trackingRef.current = updated;
-        setTracking(updated);
-      }, 1500);
-      return () => {
-        if (simulationTimerRef.current) clearInterval(simulationTimerRef.current);
-        simulationTimerRef.current = null;
-      };
-    }
 
     if (!navigator.geolocation) return;
     watchIdRef.current = navigator.geolocation.watchPosition(
@@ -300,7 +227,6 @@ export function DeliveryDetailsDialog({
   }, [
     deliveryId,
     tracking?.delivery.status,
-    tracking?.simulation_route?.length,
   ]);
 
   const close = () => {
@@ -311,47 +237,87 @@ export function DeliveryDetailsDialog({
     onClose();
   };
 
-  const handleStatusAction = async () => {
+  /** Simple one-step transition for pending → picked_up → in_transit → out_for_delivery */
+  const handleSimpleStatusAction = async () => {
     if (!tracking) return;
     const action = nextAction[tracking.delivery.status];
     if (!action || !getNextStatuses(tracking.delivery.status).includes(action.status)) return;
     setSubmitting(true);
-    setActionError(false);
+    setActionError(null);
     try {
       await updateCourierDeliveryStatus(deliveryId, { status: action.status });
-      if (action.status === "delivered" && simulationTimerRef.current) {
-        clearInterval(simulationTimerRef.current);
-        simulationTimerRef.current = null;
-      }
       await refresh();
       if (mountedRef.current) onStatusUpdated();
     } catch (statusError) {
       console.error("Failed to update delivery status:", statusError);
-      if (mountedRef.current) setActionError(true);
+      if (mountedRef.current) setActionError(statusError instanceof Error ? statusError.message : "Unable to update delivery.");
     } finally {
       if (mountedRef.current) setSubmitting(false);
     }
   };
 
+  /** Final step: delivered (with proof image) or cancelled (with reason) */
+  const handleOutcomeAction = async () => {
+    if (!tracking || !outcomeChoice) return;
+    setSubmitting(true);
+    setActionError(null);
+    try {
+      if (outcomeChoice === "delivered") {
+        if (!proofFile || !recipientName.trim()) return;
+        if (!uploadedProof) {
+          setUploadProgress(0);
+          await uploadDeliveryProof(tracking.delivery.tracking_number, proofFile,
+            pct => { if (mountedRef.current) setUploadProgress(pct); });
+          if (mountedRef.current) setUploadedProof(true);
+        }
+        await submitSuccessfulDelivery(tracking.delivery.tracking_number, {
+          recipient_name: recipientName.trim(),
+          confirmed: true,
+        });
+      } else {
+        await submitFailedDelivery(tracking.delivery.tracking_number, {
+          failure_reason: "other", note: cancelReason.trim(), confirmed: true,
+        });
+      }
+      await refresh();
+      if (mountedRef.current) onStatusUpdated();
+    } catch (err) {
+      console.error("Failed to update delivery outcome:", err);
+      if (mountedRef.current) setActionError(err instanceof Error ? err.message : "Unable to record delivery outcome.");
+    } finally {
+      if (mountedRef.current) setSubmitting(false);
+    }
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 5 * 1024 * 1024) {
+      setActionError("Choose a JPEG, PNG or WebP photo of 5 MB or less.");
+      return;
+    }
+    setActionError(null);
+    setUploadedProof(false);
+    setProofFile(file);
+    const url = URL.createObjectURL(file);
+    setProofPreview(url);
+  };
+
   const noRoute = useCallback(() => {}, []);
-  const action = tracking ? nextAction[tracking.delivery.status] : undefined;
+  const simpleAction = tracking ? nextAction[tracking.delivery.status] : undefined;
   const resolvedLocationState: LocationState =
     tracking?.delivery.status === "delivered"
       ? "completed"
       : tracking?.delivery.status === "cancelled"
         ? "cancelled"
-        : isDevelopmentCourierMockEnabled() &&
-            tracking?.location_source === "simulated"
-          ? "simulated"
-          : typeof navigator !== "undefined" && !navigator.geolocation
-            ? "unavailable"
-            : locationState;
+        : typeof navigator !== "undefined" && !navigator.geolocation
+          ? "unavailable"
+          : locationState;
   const locationLabel: Record<LocationState, string> = {
     active: "Location tracking active",
     waiting: "Waiting for GPS",
     denied: "Permission denied",
     unavailable: "Location unavailable",
-    simulated: "Simulated GPS",
     completed: "Delivery completed",
     cancelled: "Delivery cancelled",
   };
@@ -361,14 +327,13 @@ export function DeliveryDetailsDialog({
         location_source:
           ["delivered", "cancelled"].includes(tracking.delivery.status)
             ? "unavailable"
-            : isDevelopmentCourierMockEnabled() &&
-                tracking.location_source === "simulated"
-              ? "simulated"
-              : resolvedLocationState === "active"
-                ? "live"
-                : "unavailable",
+            : resolvedLocationState === "active"
+              ? "live"
+              : "unavailable",
       }
     : null;
+
+  const isOutForDelivery = tracking?.delivery.status === "out_for_delivery";
 
   return (
     <dialog
@@ -431,6 +396,7 @@ export function DeliveryDetailsDialog({
       ) : (
         <div className="grid gap-4 p-4 sm:p-6 lg:grid-cols-[minmax(280px,0.8fr)_minmax(0,1.2fr)]">
           <div className="min-w-0 space-y-4">
+            {/* Parcel info card */}
             <Card className="space-y-4 p-4">
               <div className="flex items-start justify-between gap-3">
                 <div>
@@ -480,10 +446,13 @@ export function DeliveryDetailsDialog({
               )}
             </Card>
 
+            {/* Action card */}
             <Card className="space-y-3 p-4">
               <div className="flex items-center gap-2">
                 {tracking.delivery.status === "delivered" ? (
                   <CheckCircle2 className="size-5 text-green-700" />
+                ) : tracking.delivery.status === "cancelled" ? (
+                  <X className="size-5 text-destructive" />
                 ) : (
                   <MapPin className="size-5 text-primary" />
                 )}
@@ -492,6 +461,7 @@ export function DeliveryDetailsDialog({
                   <p className="text-xs text-muted-foreground">{locationLabel[resolvedLocationState]}</p>
                 </div>
               </div>
+
               {locationSyncError && (
                 <p role="status" className="text-sm text-destructive">
                   Location updates could not be saved. Check your connection.
@@ -499,17 +469,166 @@ export function DeliveryDetailsDialog({
               )}
               {actionError && (
                 <p role="alert" className="text-sm text-destructive">
-                  Could not update this delivery. Please try again.
+                  {actionError}
                 </p>
               )}
-              {action && (
+
+              {/* ── Final delivery step: Delivered / Cancelled ── */}
+              {isOutForDelivery && (
+                <>
+                  {/* Step 1: choose outcome */}
+                  {outcomeChoice === null && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setOutcomeChoice("delivered")}
+                        className="flex flex-col items-start gap-1 rounded-xl border-2 border-green-200 bg-green-50 p-3 text-left transition hover:border-green-400 hover:bg-green-100 dark:border-green-800 dark:bg-green-950 dark:hover:border-green-600"
+                      >
+                        <span className="flex items-center gap-1.5 text-sm font-semibold text-green-700 dark:text-green-400">
+                          <CheckCircle2 className="size-4" />
+                          Delivered
+                        </span>
+                        <span className="text-xs text-muted-foreground">Parcel handed over</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setOutcomeChoice("cancelled")}
+                        className="flex flex-col items-start gap-1 rounded-xl border-2 border-red-200 bg-red-50 p-3 text-left transition hover:border-red-400 hover:bg-red-100 dark:border-red-800 dark:bg-red-950 dark:hover:border-red-600"
+                      >
+                        <span className="flex items-center gap-1.5 text-sm font-semibold text-red-600 dark:text-red-400">
+                          <X className="size-4" />
+                          Cancelled
+                        </span>
+                        <span className="text-xs text-muted-foreground">Could not deliver</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Step 2a: Delivered — image upload */}
+                  {outcomeChoice === "delivered" && (
+                    <div className="space-y-3">
+                      <button
+                        type="button"
+                        onClick={() => setOutcomeChoice(null)}
+                        className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+                      >
+                        <ArrowLeft className="size-3.5" /> Change
+                      </button>
+
+                      <label className="block text-sm font-medium">Recipient name
+                        <input className="mt-1 block w-full rounded-lg border p-2" required maxLength={255}
+                          value={recipientName} disabled={submitting} onChange={event => setRecipientName(event.target.value)} />
+                      </label>
+                      <p className="text-sm font-medium">Upload proof of delivery</p>
+
+                      {/* File picker */}
+                      <label className="relative block cursor-pointer">
+                        <input
+                          ref={fileInputRef}
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          capture="environment"
+                          className="sr-only"
+                          onChange={handleFileChange}
+                          disabled={submitting}
+                        />
+                        {proofPreview ? (
+                          <div className="relative overflow-hidden rounded-xl border-2 border-green-400">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={proofPreview}
+                              alt="Proof preview"
+                              className="h-40 w-full object-cover"
+                            />
+                            <div className="absolute inset-0 flex items-end bg-gradient-to-t from-black/50 to-transparent p-2">
+                              <span className="text-xs font-medium text-white">
+                                Tap to change photo
+                              </span>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex h-36 flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-border bg-muted/40 text-muted-foreground transition hover:border-primary hover:text-primary">
+                            <Camera className="size-8" />
+                            <span className="text-sm font-medium">Take or upload a photo</span>
+                            <span className="text-xs">Required to confirm delivery</span>
+                          </div>
+                        )}
+                      </label>
+
+                      {submitting && uploadProgress > 0 && (
+                        <div className="space-y-1">
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                            <div
+                              className="h-full rounded-full bg-green-500 transition-all"
+                              style={{ width: `${uploadProgress}%` }}
+                            />
+                          </div>
+                          <p className="text-xs text-muted-foreground text-right">
+                            Uploading {uploadProgress}%
+                          </p>
+                        </div>
+                      )}
+
+                      <Button
+                        type="button"
+                        className="min-h-11 w-full bg-green-600 hover:bg-green-700"
+                        disabled={!proofFile || !recipientName.trim() || submitting}
+                        onClick={() => void handleOutcomeAction()}
+                      >
+                        {submitting ? "Confirming delivery…" : "Confirm Delivery"}
+                      </Button>
+                    </div>
+                  )}
+
+                  {/* Step 2b: Cancelled — reason input */}
+                  {outcomeChoice === "cancelled" && (
+                    <div className="space-y-3">
+                      <button
+                        type="button"
+                        onClick={() => setOutcomeChoice(null)}
+                        className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+                      >
+                        <ArrowLeft className="size-3.5" /> Change
+                      </button>
+
+                      <p className="text-sm font-medium">Reason for cancellation</p>
+
+                      <textarea
+                        value={cancelReason}
+                        onChange={(e) => setCancelReason(e.target.value)}
+                        placeholder="Describe why the delivery could not be completed…"
+                        maxLength={500}
+                        rows={4}
+                        disabled={submitting}
+                        className="w-full resize-none rounded-xl border border-border bg-background px-3 py-2.5 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50"
+                      />
+                      <p className="text-xs text-muted-foreground text-right">
+                        {cancelReason.length}/500
+                      </p>
+
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="min-h-11 w-full border-red-300 text-red-600 hover:bg-red-50 hover:text-red-700 dark:border-red-700 dark:text-red-400 dark:hover:bg-red-950"
+                        disabled={!cancelReason.trim() || submitting}
+                        onClick={() => void handleOutcomeAction()}
+                      >
+                        {submitting ? "Cancelling…" : "Confirm Cancellation"}
+                      </Button>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {/* ── Earlier steps: simple single-action button ── */}
+              {!isOutForDelivery && simpleAction && (
                 <Button
                   type="button"
                   className="min-h-11 w-full"
-                  disabled={submitting || !getNextStatuses(tracking.delivery.status).includes(action.status)}
-                  onClick={() => void handleStatusAction()}
+                  disabled={submitting || !getNextStatuses(tracking.delivery.status).includes(simpleAction.status)}
+                  onClick={() => void handleSimpleStatusAction()}
                 >
-                  {submitting ? "Updating..." : action.label}
+                  {submitting ? "Updating..." : simpleAction.label}
                 </Button>
               )}
             </Card>

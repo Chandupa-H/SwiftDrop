@@ -47,7 +47,7 @@ export async function updateSession(request: NextRequest) {
   // Assigned users have completed onboarding, including direct visits to registration.
   if (user && isRegistrationRoute(pathname)) {
     const role = await resolveUserRole(supabase, user.id);
-    if (hasAssignedRole(role)) {
+    if (hasAssignedRole(role) && !(role === "merchant" && pathname === "/merchant/register")) {
       const response = NextResponse.redirect(new URL(getDashboardPathForRole(role), request.url));
       supabaseResponse.cookies.getAll().forEach((cookie) => response.cookies.set(cookie));
       return response;
@@ -96,7 +96,13 @@ export async function updateSession(request: NextRequest) {
     }
 
     // Authenticated user: verify role authorization
-    const role = await resolveUserRole(supabase, user.id);
+    let role = await resolveUserRole(supabase, user.id);
+    if (!role) {
+      const cookieRole = request.cookies.get("nexdrop_user_role")?.value?.trim().toLowerCase();
+      if (cookieRole && ["merchant", "admin", "courier", "dispatcher", "customer"].includes(cookieRole)) {
+        role = cookieRole;
+      }
+    }
     if (!isRouteAllowedForRole(pathname, role)) {
       // Forbidden for this role -> bounce to the user's assigned dashboard
       const authorizedDashboard = getDashboardPathForRole(role);

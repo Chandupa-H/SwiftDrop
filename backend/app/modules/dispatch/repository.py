@@ -1,7 +1,8 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional, List, Dict, Any, Tuple
 from sqlalchemy import select, func, and_, or_
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.modules.webhooks.service import change_status
 from app.modules.dispatch.models import DispatchAssignment, DispatchStatus
 from app.modules.parcels.models import Parcel, ParcelStatus, CurrentLocationType, DeliveryMethod
 from app.modules.couriers.models import Courier
@@ -42,12 +43,11 @@ class DispatchRepository:
         )
         return result.scalars().first()
 
-    async def get_parcel(self, parcel_id: int) -> Optional[Parcel]:
+    async def get_parcel(self, parcel_id: int, *, for_update: bool = False) -> Optional[Parcel]:
         if not self.session:
             return None
-        result = await self.session.execute(
-            select(Parcel).where(Parcel.id == parcel_id)
-        )
+        stmt = select(Parcel).where(Parcel.id == parcel_id)
+        result = await self.session.execute(stmt.with_for_update() if for_update else stmt)
         return result.scalars().first()
 
     async def get_warehouse(self, warehouse_id: int) -> Optional[Warehouse]:
@@ -619,7 +619,7 @@ class DispatchRepository:
         if not self.session:
             return None
 
-        parcel = await self.get_parcel(parcel_id)
+        parcel = await self.get_parcel(parcel_id, for_update=True)
         if not parcel:
             return None
 
@@ -629,7 +629,7 @@ class DispatchRepository:
         except ValueError:
             return None
 
-        parcel.status = target_status
+        await change_status(self.session, parcel, target_status)
 
         # If delivered or cancelled, close active assignment
         active_assignment = await self.get_active_by_parcel(parcel_id)

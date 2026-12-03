@@ -1,6 +1,8 @@
+# NexDrop FastAPI Entrypoint - Reload with updated Groq environment
+import asyncio
 import logging
 import math
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
 from fastapi.encoders import jsonable_encoder
@@ -8,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from app.core.config import settings
 from app.api.v1.api import api_router
+from app.modules.webhooks.service import worker as webhook_worker
 from app.integrations.rabbitmq.client import rabbitmq_client
 from app.integrations.websockets.manager import ws_manager
 from app.modules.dispatch.events import setup_delivery_monitoring_consumer
@@ -35,7 +38,14 @@ async def lifespan(app: FastAPI):
     except Exception as exc:
         logger.warning("RabbitMQ connection skipped: %s", exc)
 
-    yield
+    task = asyncio.create_task(webhook_worker()) if settings.DATABASE_URL else None
+    try:
+        yield
+    finally:
+        if task:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
 
     # Clean shutdown
     logger.info("Shutting down %s...", settings.PROJECT_NAME)
@@ -82,6 +92,7 @@ async def validation_exception_handler(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.BACKEND_CORS_ORIGINS,
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:[0-9]+)?$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -106,6 +117,9 @@ async def websocket_endpoint(websocket: WebSocket, channel_id: str):
     """
     Real-time WebSocket endpoint for live courier tracking and notifications.
     """
+    if channel_id.startswith(("courier_", "courier-location:")):
+        await websocket.close(code=1008)
+        return
     await ws_manager.connect(websocket, channel_id)
     try:
         while True:

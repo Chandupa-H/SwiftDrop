@@ -8,8 +8,9 @@ class ParcelRepository:
     def __init__(self, session: AsyncSession):
         self.session = session
 
-    async def get_by_id(self, parcel_id: int) -> Optional[Parcel]:
-        result = await self.session.execute(select(Parcel).where(Parcel.id == parcel_id))
+    async def get_by_id(self, parcel_id: int, *, for_update: bool = False) -> Optional[Parcel]:
+        stmt = select(Parcel).where(Parcel.id == parcel_id)
+        result = await self.session.execute(stmt.with_for_update() if for_update else stmt)
         return result.scalars().first()
 
     async def get_by_tracking_number(self, tracking_number: str) -> Optional[Parcel]:

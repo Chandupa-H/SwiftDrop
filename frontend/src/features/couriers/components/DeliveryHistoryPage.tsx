@@ -1,5 +1,7 @@
 "use client";
 
+import { useCourierRevision } from "./CourierUpdates";
+
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -97,6 +99,7 @@ export function DeliveryHistorySkeleton() {
 }
 
 export function DeliveryHistoryPage() {
+  const revision = useCourierRevision();
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -115,7 +118,7 @@ export function DeliveryHistoryPage() {
       ? searchInput.value
       : parsedParams.q ?? "";
   const [retryCount, setRetryCount] = useState(0);
-  const requestKey = `${query}:${retryCount}`;
+  const requestKey = `${revision}:${query}:${retryCount}`;
   const [result, setResult] = useState<{
     key: string;
     data: DeliveryHistoryResponseDTO | null;
@@ -181,6 +184,14 @@ export function DeliveryHistoryPage() {
 
   const page = parsedParams.page ?? 1;
   const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE));
+  useEffect(() => {
+    if (data && page > totalPages) {
+      const params = new URLSearchParams(query);
+      params.set("page", String(totalPages));
+      router.replace(`${pathname}?${params}`, { scroll: false });
+    }
+  }, [data, page, totalPages, query, router, pathname]);
+
   const hasFilters = Boolean(
     parsedParams.status || parsedParams.from || parsedParams.to || parsedParams.q
   );

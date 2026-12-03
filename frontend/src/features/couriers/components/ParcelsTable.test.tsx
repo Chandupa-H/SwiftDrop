@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ParcelsTable } from "./ParcelsTable";
 import type { ParcelListItem } from "../types";
@@ -14,6 +14,20 @@ const parcels: ParcelListItem[] = Array.from({ length: 6 }, (_, index) => ({
 }));
 
 describe("ParcelsTable pagination", () => {
+  it("opens the selected parcel from the row or tracking ID", () => {
+    const onOpen = vi.fn();
+    render(
+      <ParcelsTable parcels={parcels} total={6} page={1} pageSize={6} filter="all"
+        onFilterChange={vi.fn()} onPageChange={vi.fn()} onOpen={onOpen} />
+    );
+    const table = within(screen.getByRole("table"));
+    expect(table.getAllByRole("columnheader")).toHaveLength(5);
+    expect(table.queryByRole("combobox")).toBeNull();
+    fireEvent.click(table.getByText("Customer 2"));
+    fireEvent.click(table.getByRole("button", { name: "Open parcel NXD-3" }));
+    expect(onOpen.mock.calls).toEqual([["NXD-2"], ["NXD-3"]]);
+  });
+
   it("shows the current range and requests the next page", () => {
     const onPageChange = vi.fn();
 

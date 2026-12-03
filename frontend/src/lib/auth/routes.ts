@@ -1,12 +1,13 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import apiClient from "@/lib/api-client";
 
 export type UserRole = "admin" | "courier" | "merchant" | "customer" | "dispatcher" | "unassigned";
 
 const ROLE_DASHBOARD_MAP: Record<string, string> = {
   admin: "/admin/dashboard",
   courier: "/courier/dashboard",
-  merchant: "/merchant",
-  customer: "/",
+  merchant: "/merchant/dashboard",
+  customer: "/customer/dashboard",
   dispatcher: "/dispatcher/dashboard",
 };
 
@@ -38,8 +39,9 @@ export function getDashboardPathForRole(role?: string | null): string {
  * Excludes registration/onboarding flows (/register, /customer/register, /merchant/register).
  */
 export function isProtectedRoute(pathname: string): boolean {
-  // Public merchant onboarding routes
+  // Public merchant onboarding & gateway routes
   if (
+    pathname === "/merchant" ||
     pathname === "/merchant/register" ||
     pathname.startsWith("/merchant/register") ||
     pathname === "/merchant/login" ||
@@ -63,10 +65,12 @@ export function isProtectedRoute(pathname: string): boolean {
     pathname.startsWith("/admin/") ||
     pathname === "/courier" ||
     pathname.startsWith("/courier/") ||
-    pathname === "/merchant" ||
-    pathname.startsWith("/merchant/") ||
+    pathname === "/merchant/dashboard" ||
+    pathname.startsWith("/merchant/dashboard") ||
     pathname === "/dispatcher" ||
-    pathname.startsWith("/dispatcher/")
+    pathname.startsWith("/dispatcher/") ||
+    pathname === "/customer" ||
+    pathname.startsWith("/customer/")
   );
 }
 
@@ -103,8 +107,9 @@ export function isRouteAllowedForRole(pathname: string, role?: string | null): b
 
   // Merchant section: merchant or admin
   if (pathname === "/merchant" || pathname.startsWith("/merchant/")) {
-    // Merchant onboarding pages are accessible to all
+    // Merchant onboarding pages and public portal landing are accessible to all
     if (
+      pathname === "/merchant" ||
       pathname === "/merchant/register" ||
       pathname.startsWith("/merchant/register") ||
       pathname === "/merchant/login" ||
@@ -113,6 +118,17 @@ export function isRouteAllowedForRole(pathname: string, role?: string | null): b
       return true;
     }
     return normalizedRole === "merchant" || normalizedRole === "admin";
+  }
+
+  // Customer section: customer or admin
+  if (pathname === "/customer" || pathname.startsWith("/customer/")) {
+    if (
+      pathname === "/customer/register" ||
+      pathname.startsWith("/customer/register")
+    ) {
+      return true;
+    }
+    return normalizedRole === "customer" || normalizedRole === "admin";
   }
 
   // All other routes (e.g. public pages, /register, /customer/register, home) are open
@@ -155,15 +171,48 @@ export async function resolveUserRole(
       .eq("id", userId)
       .maybeSingle();
 
-    if (error || !data) return null;
-
-    const rolesValue = (data as { roles?: { name?: string } | Array<{ name?: string }> | null }).roles;
-    const roleName = Array.isArray(rolesValue) ? rolesValue[0]?.name : rolesValue?.name;
-
-    return roleName ? roleName.trim().toLowerCase() : null;
+    if (!error && data) {
+      const rolesValue = (data as { roles?: { name?: string } | Array<{ name?: string }> | null }).roles;
+      const roleName = Array.isArray(rolesValue) ? rolesValue[0]?.name : rolesValue?.name;
+      if (roleName) return roleName.trim().toLowerCase();
+    }
   } catch {
-    return null;
+    // Continue to browser fallback
   }
+
+  try {
+    // 3. Browser-stored active role (e.g. merchant application submitted/approved)
+    if (typeof window !== "undefined") {
+      // Check backend for merchant application by authenticated user email
+      const { data: authData } = await supabase.auth.getUser();
+      const email = authData?.user?.email;
+      if (email) {
+        try {
+          const statusData = await apiClient.getMerchantStatus(email);
+          if (statusData?.merchant_id) {
+            localStorage.setItem("nexdrop_user_role", "merchant");
+            localStorage.setItem(
+              "nexdrop_merchant_application",
+              JSON.stringify({
+                merchant_id: statusData.merchant_id,
+                business_name: statusData.business_name,
+                email,
+                approval_status: statusData.approval_status,
+              })
+            );
+            document.cookie = "nexdrop_user_role=merchant; path=/; max-age=2592000; SameSite=Lax";
+            if (statusData.approval_status === "approved") {
+              return "merchant";
+            }
+          }
+        } catch {}
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+
+  return null;
 }
 
 /**

@@ -41,10 +41,11 @@ class ConnectionManager:
         Broadcast JSON message to all subscribers of a specific channel.
         """
         if channel_id in self.active_connections:
-            for connection in self.active_connections[channel_id]:
+            for connection in list(self.active_connections[channel_id]):
                 try:
                     await connection.send_json(message)
                 except Exception as exc:
+                    self.disconnect(connection, channel_id)
                     logger.warning("Error sending message to websocket client: %s", exc)
 
 

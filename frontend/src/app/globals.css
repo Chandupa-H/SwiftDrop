@@ -1,6 +1,7 @@
 @import "tailwindcss";
 
-@custom-variant dark (&:where(.dark, .dark *));
+@variant dark (&:where(.dark, :where(.dark *)));
+@custom-variant dark (&:where(.dark, :where(.dark *)));
 
 :root {
   --background: #F1F5F1;
@@ -17,6 +18,27 @@
   --border: #E5E7EB;
   --destructive: #DC2626;
   --destructive-foreground: #FFFFFF;
+}
+
+html.dark,
+body.dark,
+.dark,
+[data-theme="dark"] {
+  --background: #08160f;
+  --foreground: #f1f5f9;
+  --card: #10261b;
+  --card-foreground: #f1f5f9;
+  --primary: #22c55e;
+  --primary-foreground: #08160f;
+  --primary-dark: #15803d;
+  --primary-green: #22c55e;
+  --accent-lime: #86efac;
+  --muted: #183827;
+  --muted-foreground: #94a3b8;
+  --border: #1e4531;
+  --destructive: #ef4444;
+  --destructive-foreground: #ffffff;
+  color-scheme: dark;
 }
 
 @theme inline {
@@ -41,4 +63,124 @@ body {
   color: var(--foreground);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   min-height: 100vh;
+}
+
+/* Hide scrollbars globally across all browsers while preserving full scrolling */
+*,
+*::before,
+*::after,
+html,
+body {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+}
+
+*::-webkit-scrollbar,
+html::-webkit-scrollbar,
+body::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
+/* Utility to hide scrollbars while preserving scrolling */
+.no-scrollbar::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+.no-scrollbar {
+  -ms-overflow-style: none !important;
+  scrollbar-width: none !important;
+}
+
+/* Prevent unwanted focus rings/black boxes on button clicks */
+button:focus,
+button:focus-visible,
+[type="button"]:focus,
+[type="button"]:focus-visible,
+[type="submit"]:focus,
+[type="submit"]:focus-visible {
+  outline: none !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  --tw-ring-offset-shadow: 0 0 #0000 !important;
+}
+
+/* Delivery progress bar gliding beam animation (segmented live tracking) */
+@keyframes progressBeam {
+  0% {
+    transform: translateX(-110%);
+    opacity: 0.7;
+  }
+  30% {
+    opacity: 1;
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(260%);
+    opacity: 0.7;
+  }
+}
+
+.animate-progress-beam {
+  animation: progressBeam 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* Delivery progress bar intro step beam animation (passes through completed stages on load) */
+@keyframes progressBeamStep {
+  0% {
+    transform: translateX(-100%);
+    opacity: 0.6;
+  }
+  30% {
+    opacity: 1;
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(250%);
+    opacity: 0.6;
+  }
+}
+
+.animate-progress-beam-step {
+  animation: progressBeamStep 450ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-progress-beam,
+  .animate-progress-beam-step {
+    animation: none;
+    transform: translateX(50%);
+  }
+}
+
+/* Remove scrollbars from all dropdowns and listboxes */
+[role="listbox"],
+.themed-select-dropdown {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+}
+
+[role="listbox"]::-webkit-scrollbar,
+.themed-select-dropdown::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+  background: transparent !important;
+}
+
+[role="listbox"]::-webkit-scrollbar-thumb,
+.themed-select-dropdown::-webkit-scrollbar-thumb {
+  display: none !important;
+  background: transparent !important;
+}
+
+[role="listbox"]::-webkit-scrollbar-track,
+.themed-select-dropdown::-webkit-scrollbar-track {
+  display: none !important;
+  background: transparent !important;
 }

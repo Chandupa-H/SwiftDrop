@@ -12,11 +12,13 @@ import "./dashboard-theme.css";
 export function DashboardShell({
   config,
   userSlot,
+  notificationSlot,
   unreadNotifications = 0,
   children,
 }: {
   config: DashboardRoleConfig;
   userSlot: React.ReactNode;
+  notificationSlot?: React.ReactNode;
   unreadNotifications?: number;
   children: React.ReactNode;
 }) {
@@ -42,6 +44,7 @@ export function DashboardShell({
         <DashboardTopbar
           config={config}
           userSlot={userSlot}
+          notificationSlot={notificationSlot}
           unreadNotifications={unreadNotifications}
           mobileMenuOpen={mobileMenuOpen}
           onMenuOpen={() => setMobileMenuOpen(true)}

@@ -2,6 +2,8 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import Optional, List
 from zoneinfo import ZoneInfo
 from fastapi import HTTPException, status as http_status
+from app.integrations.websockets.courier_events import publish_parcel_status_event
+from app.modules.webhooks.service import change_status
 from app.modules.couriers.models import Courier
 from app.modules.couriers.schemas import (
     CourierCreate,
@@ -18,7 +20,7 @@ from app.modules.couriers.schemas import (
     StatusHistoryEntry,
 )
 from app.modules.couriers.repository import CourierRepository
-from app.modules.parcels.models import ParcelStatus
+from app.modules.parcels.models import ParcelStatus, CurrentLocationType
 
 ACTIVE_DELIVERY_STATUSES = {
     ParcelStatus.PENDING,
@@ -72,7 +74,7 @@ class CourierService:
         self,
         courier_id: int,
         status: Optional[List[ParcelStatus]],
-        delivery_date: date,
+        delivery_date: Optional[date] = None,
     ) -> List[DeliveryListItem]:
         rows = await self.repository.get_courier_deliveries(
             courier_id, status, delivery_date
@@ -85,10 +87,7 @@ class CourierService:
             parcel_id=row["parcel_id"],
             tracking_number=row["tracking_number"],
             status=row["status"],
-            pickup_address=row["pickup_address"]
-            or ", ".join(
-                part for part in (row["sender_address"], row["sender_city"]) if part
-            ),
+            pickup_address=row["pickup_address"],
             dropoff_address=", ".join(
                 part for part in (row["delivery_address"], row["delivery_city"]) if part
             ),
@@ -225,9 +224,18 @@ class CourierService:
                 status_code=http_status.HTTP_409_CONFLICT,
                 detail=f"Invalid transition from '{parcel.status.value}' to '{next_status.value}'",
             )
-        parcel.status = next_status
+        await change_status(self.repository.session, parcel, next_status,
+                            failed=next_status == ParcelStatus.CANCELLED and bool(failure_reason),
+                            failure_reason=failure_reason)
         if failure_reason is not None:
             parcel.failure_reason = failure_reason
+
+        # Sync current_location_type with the new parcel status
+        if next_status == ParcelStatus.PICKED_UP:
+            parcel.current_location_type = CurrentLocationType.COURIER
+        elif next_status in {ParcelStatus.DELIVERED, ParcelStatus.CANCELLED}:
+            parcel.current_location_type = CurrentLocationType.RECIPIENT
+
         await self.repository.session.flush()
         occurred_at = datetime.now(timezone.utc)
         await self.repository.save_status_history(
@@ -241,20 +249,23 @@ class CourierService:
             await self.repository.complete_assignment(
                 courier_id, delivery_id, occurred_at
             )
-        return await self.get_assigned_delivery(courier_id, delivery_id)
+        delivery = await self.get_assigned_delivery(courier_id, delivery_id)
+        await self.repository.session.commit()
+        if delivery:
+            await publish_parcel_status_event(
+                delivery.tracking_number, courier_id, next_status.value, delivery_id
+            )
+        return delivery
 
     async def post_courier_location(
         self, courier: Courier, payload: CourierLocationUpdateRequest
     ) -> tuple[CourierLocationResponse, bool]:
-        if not courier.is_available:
-            raise HTTPException(
-                status_code=http_status.HTTP_409_CONFLICT,
-                detail="Location updates require an available courier.",
+        active_delivery = None
+        if payload.delivery_id is not None:
+            active_delivery = await self.repository.get_active_assigned_delivery(
+                courier.id, payload.delivery_id
             )
-        active_delivery = await self.repository.get_active_assigned_delivery(
-            courier.id, payload.delivery_id
-        )
-        if active_delivery is None:
+        if payload.delivery_id is not None and active_delivery is None:
             raise HTTPException(
                 status_code=http_status.HTTP_409_CONFLICT,
                 detail="Location updates require an active delivery assigned to this courier.",
@@ -266,7 +277,7 @@ class CourierService:
             accuracy=payload.accuracy,
             heading=payload.heading,
             speed=payload.speed,
-            delivery_id=active_delivery.id,
+            delivery_id=active_delivery.id if active_delivery is not None else None,
         )
         return self._location_response(location), accepted
 

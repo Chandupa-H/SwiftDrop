@@ -10,6 +10,7 @@ import { AuthForm } from "@/components/auth/auth-form";
 import { VerifyEmailForm } from "@/components/auth/verify-email-form";
 import { supabase } from "@/lib/supabase/client";
 import { resolveUserDashboardPath } from "@/lib/auth/routes";
+import apiClient from "@/lib/api-client";
 
 export function LoginView() {
   const router = useRouter();
@@ -30,13 +31,22 @@ export function LoginView() {
     const viewParam = params.get("view");
     const stepParam = params.get("step");
     const emailParam = params.get("email");
+    const redirectParam = params.get("redirect");
     const themeParam = params.get("theme");
     const returnToParam = params.get("returnTo");
     const savedTheme = localStorage.getItem("nexdrop-theme");
 
     queueMicrotask(() => {
-      if (returnToParam && returnToParam.startsWith("/") && !returnToParam.startsWith("//")) {
-        setReturnTo(returnToParam);
+      // Honor ?returnTo= (dev convention) or ?redirect= (merchant convention)
+      const preferredReturn =
+        returnToParam && returnToParam.startsWith("/") && !returnToParam.startsWith("//")
+          ? returnToParam
+          : redirectParam && redirectParam.startsWith("/") && !redirectParam.startsWith("//")
+          ? redirectParam
+          : null;
+
+      if (preferredReturn) {
+        setReturnTo(preferredReturn);
       }
 
       if (viewParam === "sign_up") {
@@ -51,12 +61,28 @@ export function LoginView() {
       } else {
         supabase.auth.getUser().then(async ({ data }) => {
           if (data.user) {
+            if (data.user.email) {
+              try {
+                const statusData = await apiClient.getMerchantStatus(data.user.email);
+                if (statusData?.merchant_id) {
+                  localStorage.setItem("nexdrop_user_role", "merchant");
+                  localStorage.setItem(
+                    "nexdrop_merchant_application",
+                    JSON.stringify({
+                      merchant_id: statusData.merchant_id,
+                      business_name: statusData.business_name,
+                      email: data.user.email,
+                      approval_status: statusData.approval_status,
+                    })
+                  );
+                  document.cookie = "nexdrop_user_role=merchant; path=/; max-age=2592000; SameSite=Lax";
+                }
+              } catch {}
+            }
             const target = await resolveUserDashboardPath(
               supabase,
               data.user.id,
-              returnToParam && returnToParam.startsWith("/") && !returnToParam.startsWith("//")
-                ? returnToParam
-                : undefined
+              preferredReturn ?? "/courier/dashboard"
             );
             router.replace(target);
           }

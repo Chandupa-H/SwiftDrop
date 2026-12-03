@@ -6,10 +6,56 @@ from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.webhooks.service import change_status
+from app.modules.merchants.models import Merchant
 from app.modules.customers.models import Customer
 from app.modules.couriers.models import Courier, CourierLocation
 from app.modules.dispatch.models import DispatchAssignment, DispatchStatus
 from app.modules.parcels.models import Parcel, ParcelStatus, ParcelStatusHistory
+
+
+def courier_pickup_address():
+    customer_address = func.coalesce(Customer.default_address, "")
+    customer_city = func.coalesce(Customer.city, "")
+    sender_address = case(
+        (customer_address == "", customer_city),
+        (customer_city == "", customer_address),
+        else_=customer_address + ", " + customer_city,
+    )
+    fallback = case(
+        (Parcel.merchant_id.is_not(None), Merchant.business_address),
+        else_=sender_address,
+    )
+    return func.coalesce(
+        func.nullif(func.trim(Parcel.pickup_address), ""),
+        func.nullif(func.trim(fallback), ""),
+        "Address unavailable",
+    ).label("pickup_address")
+
+
+def courier_parcel_order(assigned_at):
+    # A proof upload records the existing status again. Only transitions
+    # count toward recency, including the delivered entry carrying final proof.
+    status_time = (
+        select(func.max(ParcelStatusHistory.occurred_at))
+        .where(
+            ParcelStatusHistory.parcel_id == Parcel.id,
+            ParcelStatusHistory.status == Parcel.status,
+            ParcelStatusHistory.occurred_at >= assigned_at,
+            or_(ParcelStatusHistory.proof_reference.is_(None), Parcel.status == ParcelStatus.DELIVERED),
+        )
+        .correlate_except(ParcelStatusHistory)
+        .scalar_subquery()
+    )
+    priority = case(
+        (Parcel.status == ParcelStatus.PENDING, 0),
+        (Parcel.status == ParcelStatus.PICKED_UP, 1),
+        (Parcel.status == ParcelStatus.IN_TRANSIT, 2),
+        (Parcel.status == ParcelStatus.OUT_FOR_DELIVERY, 3),
+        (Parcel.status == ParcelStatus.DELIVERED, 4),
+        else_=5,
+    )
+    return priority, func.coalesce(status_time, assigned_at).desc(), Parcel.id.desc()
 
 
 class CourierRepository:
@@ -44,18 +90,27 @@ class CourierRepository:
         self,
         courier_id: int,
         status: Optional[List[ParcelStatus]],
-        delivery_date: date,
+        delivery_date: Optional[date] = None,
     ) -> List[RowMapping]:
-        day_start = datetime.combine(
-            delivery_date, time.min, tzinfo=ZoneInfo("Asia/Colombo")
-        )
-        day_end = day_start + timedelta(days=1)
+        base_filters = [
+            DispatchAssignment.courier_id == courier_id,
+            DispatchAssignment.status != DispatchStatus.REJECTED,
+        ]
+        if delivery_date is not None:
+            day_start = datetime.combine(
+                delivery_date, time.min, tzinfo=ZoneInfo("Asia/Colombo")
+            )
+            day_end = day_start + timedelta(days=1)
+            base_filters += [
+                DispatchAssignment.assigned_at >= day_start,
+                DispatchAssignment.assigned_at < day_end,
+            ]
         statement = (
             select(
                 Parcel.id.label("parcel_id"),
                 Parcel.tracking_number,
                 Parcel.status,
-                Parcel.pickup_address,
+                courier_pickup_address(),
                 Parcel.pickup_lat,
                 Parcel.pickup_lng,
                 Parcel.delivery_address,
@@ -68,18 +123,12 @@ class CourierRepository:
                 Parcel.recipient_phone,
                 Parcel.special_instructions.label("delivery_instructions"),
                 DispatchAssignment.assigned_at,
-                Customer.default_address.label("sender_address"),
-                Customer.city.label("sender_city"),
             )
             .join(DispatchAssignment, DispatchAssignment.parcel_id == Parcel.id)
+            .outerjoin(Merchant, Merchant.id == Parcel.merchant_id)
             .outerjoin(Customer, Customer.id == Parcel.sender_id)
-            .where(
-                DispatchAssignment.courier_id == courier_id,
-                DispatchAssignment.assigned_at >= day_start,
-                DispatchAssignment.assigned_at < day_end,
-                DispatchAssignment.status != DispatchStatus.REJECTED,
-            )
-            .order_by(DispatchAssignment.assigned_at.asc())
+            .where(*base_filters)
+            .order_by(*courier_parcel_order(DispatchAssignment.assigned_at))
         )
         if status:
             statement = statement.where(Parcel.status.in_(status))
@@ -102,7 +151,7 @@ class CourierRepository:
                 Parcel.id.label("parcel_id"),
                 Parcel.tracking_number,
                 Parcel.status,
-                Parcel.pickup_address,
+                courier_pickup_address(),
                 Parcel.pickup_lat,
                 Parcel.pickup_lng,
                 Parcel.delivery_address,
@@ -115,12 +164,11 @@ class CourierRepository:
                 Parcel.recipient_phone,
                 Parcel.special_instructions.label("delivery_instructions"),
                 DispatchAssignment.assigned_at,
-                Customer.default_address.label("sender_address"),
-                Customer.city.label("sender_city"),
                 completed_at,
                 Parcel.failure_reason,
             )
             .join(DispatchAssignment, DispatchAssignment.parcel_id == Parcel.id)
+            .outerjoin(Merchant, Merchant.id == Parcel.merchant_id)
             .outerjoin(Customer, Customer.id == Parcel.sender_id)
             .where(
                 DispatchAssignment.courier_id == courier_id,
@@ -191,11 +239,7 @@ class CourierRepository:
                 Parcel.id.label("parcel_id"),
                 Parcel.tracking_number,
                 Parcel.status,
-                func.coalesce(
-                    Parcel.pickup_address,
-                    Customer.default_address,
-                    "Address unavailable",
-                ).label("pickup_address"),
+                courier_pickup_address(),
                 Parcel.delivery_address,
                 Parcel.delivery_city,
                 Parcel.recipient_name,
@@ -203,6 +247,7 @@ class CourierRepository:
                 completed_at,
             )
             .join(DispatchAssignment, DispatchAssignment.parcel_id == Parcel.id)
+            .outerjoin(Merchant, Merchant.id == Parcel.merchant_id)
             .outerjoin(Customer, Customer.id == Parcel.sender_id)
             .where(*base_filters)
             .order_by(completed_at.desc(), Parcel.id.desc())
@@ -327,7 +372,7 @@ class CourierRepository:
         accuracy: Optional[float],
         heading: Optional[float],
         speed: Optional[float],
-        delivery_id: int,
+        delivery_id: Optional[int],
     ) -> tuple[CourierLocation, bool]:
         location = await self.get_latest_location(courier_id)
         now = datetime.now(timezone.utc)
@@ -365,7 +410,7 @@ class CourierRepository:
         parcel = await self.get_assigned_parcel_for_update(courier_id, delivery_id)
         if parcel is None:
             return None
-        parcel.status = new_status
+        await change_status(self.session, parcel, new_status)
         await self.session.flush()
         return parcel
 

@@ -1,5 +1,7 @@
 "use client";
 
+import { useCourierRevision } from "./CourierUpdates";
+
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -51,6 +53,7 @@ function getReturnTo(value: string | null): string {
 }
 
 export function DeliveryHistoryDetailPage() {
+  const revision = useCourierRevision();
   const params = useParams<{ deliveryId: string }>();
   const searchParams = useSearchParams();
   const returnTo = getReturnTo(searchParams.get("returnTo"));
@@ -61,7 +64,7 @@ export function DeliveryHistoryDetailPage() {
     detail: DeliveryDetailDTO | null;
     errorStatus: number | null;
   } | null>(null);
-  const requestKey = `${deliveryId}:${retryCount}`;
+  const requestKey = `${revision}:${deliveryId}:${retryCount}`;
   const loading = result?.key !== requestKey;
   const errorStatus = result?.key === requestKey ? result.errorStatus : null;
   const currentDetail = result?.key === requestKey ? result.detail : null;

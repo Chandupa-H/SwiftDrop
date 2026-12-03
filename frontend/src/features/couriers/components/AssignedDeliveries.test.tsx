@@ -5,14 +5,12 @@ const {
   getCourierDeliveries,
   getCourierTracking,
   updateCourierDeliveryStatus,
-  isDevelopmentCourierMockEnabled,
   push,
   readSearchParams,
 } = vi.hoisted(() => ({
   getCourierDeliveries: vi.fn(),
   getCourierTracking: vi.fn(),
   updateCourierDeliveryStatus: vi.fn(),
-  isDevelopmentCourierMockEnabled: vi.fn(() => false),
   push: vi.fn(),
   readSearchParams: vi.fn(),
 }));
@@ -28,7 +26,6 @@ vi.mock("@/features/couriers/api/courier.api", () => ({
   getCourierTracking,
   updateCourierDeliveryStatus,
   postCourierLocation: vi.fn(),
-  isDevelopmentCourierMockEnabled,
 }));
 
 vi.mock("./DeliveryMapPanel", () => ({
@@ -62,14 +59,13 @@ describe("AssignedDeliveries", () => {
         delivery_instructions: null,
       },
       courier_location: { lat: 6.9344, lng: 79.8428 },
-      location_source: "simulated",
+      location_source: "live",
       next_destination: {
         address: "10 Main Street, Colombo",
         lat: 6.9147,
         lng: 79.8521,
       },
       next_action: "Navigate to pickup location",
-      simulation_route: [],
     });
   });
 
@@ -110,7 +106,7 @@ describe("AssignedDeliveries", () => {
     render(<AssignedDeliveries />);
 
     expect(
-      await screen.findByText("No deliveries assigned today")
+      await screen.findByText("No assigned deliveries")
     ).toBeInTheDocument();
   });
 
@@ -127,7 +123,7 @@ describe("AssignedDeliveries", () => {
       expect(getCourierDeliveries).toHaveBeenCalledTimes(2);
     });
     expect(
-      await screen.findByText("No deliveries assigned today")
+      await screen.findByText("No assigned deliveries")
     ).toBeInTheDocument();
     consoleError.mockRestore();
   });
@@ -144,7 +140,7 @@ describe("AssignedDeliveries", () => {
     );
   });
 
-  it("requests the statuses stored in the URL", async () => {
+  it("shows the grouped filter stored in the URL using the assignments response", async () => {
     readSearchParams.mockReturnValue(
       "status=picked_up&status=in_transit&status=out_for_delivery"
     );
@@ -152,12 +148,8 @@ describe("AssignedDeliveries", () => {
 
     render(<AssignedDeliveries />);
 
-    await waitFor(() => {
-      expect(getCourierDeliveries).toHaveBeenCalledWith([
-        "picked_up",
-        "in_transit",
-        "out_for_delivery",
-      ]);
-    });
+    expect(await screen.findByText("No deliveries in progress")).toBeInTheDocument();
+    expect(getCourierDeliveries).toHaveBeenCalledTimes(1);
+    expect(getCourierDeliveries).toHaveBeenCalledWith();
   });
 });

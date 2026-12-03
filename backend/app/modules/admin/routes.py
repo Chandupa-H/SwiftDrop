@@ -376,7 +376,7 @@ async def toggle_user_status(user_id: int, session: AsyncSession = Depends(get_d
     return {"id": user.id, "is_active": user.is_active, "status": "Active" if user.is_active else "Suspended"}
 
 
-@router.get("/merchants", response_model=List[AdminMerchantItem])
+@router.get("/merchants", dependencies=[Depends(require_admin)], response_model=List[AdminMerchantItem])
 async def list_admin_merchants(session: AsyncSession = Depends(get_db)) -> List[AdminMerchantItem]:
     """
     List all merchants joined with their user owner details from database.
