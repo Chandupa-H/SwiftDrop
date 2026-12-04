@@ -637,7 +637,7 @@ class StatusRepositoryStub:
             id=delivery_id, status=status, failure_reason=None
         )
         self.courier_id = courier_id
-        self.session = SimpleNamespace(flush=self.flush)
+        self.session = SimpleNamespace(flush=self.flush, commit=self.flush)
         self.status_history = []
         self.completed_assignments = []
 
@@ -831,7 +831,9 @@ async def test_repository_scopes_orders_and_filters_deliveries():
     assert "dispatch_assignments.courier_id" in first_sql
     assert "dispatch_assignments.assigned_at" in first_sql
     assert "parcels.status" in first_sql
-    assert "ORDER BY dispatch_assignments.assigned_at" in first_sql
+    assert "ORDER BY CASE" in first_sql
+    assert "max(parcel_status_history.occurred_at)" in first_sql
+    assert "parcels.id DESC" in first_sql
     assert 41 in first.compile().params.values()
     assert 73 in second.compile().params.values()
 

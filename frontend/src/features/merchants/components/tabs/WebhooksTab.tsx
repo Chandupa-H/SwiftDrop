@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Webhook, Send, CheckCircle2, AlertCircle } from "lucide-react";
 import type { WebhookConfig, WebhookDeliveryLog } from "../../types";
 import { Button } from "@/components/ui/button";
@@ -9,19 +9,48 @@ import apiClient from "@/lib/api-client";
 interface WebhooksTabProps {
   merchantId?: string;
   initialConfig: WebhookConfig;
+  onSaved: (config: WebhookConfig) => void;
   initialLogs: WebhookDeliveryLog[];
 }
 
-export function WebhooksTab({ merchantId, initialConfig, initialLogs }: WebhooksTabProps) {
+export function WebhooksTab({ merchantId, initialConfig, initialLogs, onSaved }: WebhooksTabProps) {
   const [config, setConfig] = useState(initialConfig);
   const [targetUrl, setTargetUrl] = useState(initialConfig.targetUrl);
   const [logs, setLogs] = useState(initialLogs);
   const [isSaved, setIsSaved] = useState(false);
   const [isPinging, setIsPinging] = useState(false);
   const [pingSuccess, setPingSuccess] = useState<string | null>(null);
+  const [showSecret, setShowSecret] = useState(false);
   const [copiedSecret, setCopiedSecret] = useState(false);
   const [urlError, setUrlError] = useState<string | null>(null);
   const [eventsError, setEventsError] = useState<string | null>(null);
+
+  const [requestError, setRequestError] = useState("");
+  const [logError, setLogError] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    let mounted = true;
+    let loading = false;
+    const refresh = async () => {
+      if (loading || document.visibilityState !== "visible") return;
+      loading = true;
+      try {
+        const result = await apiClient.getMerchantWebhookLogs(merchantId || "me");
+        if (mounted) {
+          setLogs(result);
+          setLogError("");
+        }
+      } catch {
+        if (mounted) setLogError("Could not refresh delivery history.");
+      } finally {
+        loading = false;
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(refresh, 5000);
+    return () => { mounted = false; window.clearInterval(timer); };
+  }, [merchantId]);
 
   const availableEvents = [
     { id: "order.created", label: "order.created", desc: "Triggered immediately when parcel is registered" },
@@ -29,6 +58,7 @@ export function WebhooksTab({ merchantId, initialConfig, initialLogs }: Webhooks
     { id: "order.in_transit", label: "order.in_transit", desc: "Triggered when parcel is scanned at sorting hub" },
     { id: "order.out_for_delivery", label: "order.out_for_delivery", desc: "Triggered when courier departs for doorstep delivery" },
     { id: "order.delivered", label: "order.delivered", desc: "Triggered upon successful recipient confirmation" },
+    { id: "order.cancelled", label: "order.cancelled", desc: "Triggered when a shipment is cancelled" },
     { id: "order.failed", label: "order.failed", desc: "Triggered if delivery fails with reason note" },
   ];
 
@@ -37,8 +67,8 @@ export function WebhooksTab({ merchantId, initialConfig, initialLogs }: Webhooks
     if (!trimmed) return "Webhook endpoint URL is required.";
     try {
       const parsed = new URL(trimmed);
-      if (parsed.protocol !== "https:" && parsed.hostname !== "localhost" && parsed.hostname !== "127.0.0.1") {
-        return "Webhook endpoints must use HTTPS protocol in production (http:// allowed only for localhost).";
+      if (parsed.protocol !== "https:") {
+        return "Enter a public HTTPS webhook endpoint.";
       }
       return null;
     } catch {
@@ -47,6 +77,7 @@ export function WebhooksTab({ merchantId, initialConfig, initialLogs }: Webhooks
   };
 
   const handleToggleEvent = (eventId: string) => {
+    setIsSaved(false);
     setConfig((prev) => {
       const exists = prev.subscribedEvents.includes(eventId);
       const updated = exists
@@ -74,45 +105,42 @@ export function WebhooksTab({ merchantId, initialConfig, initialLogs }: Webhooks
     }
     setEventsError(null);
 
-    setConfig((prev) => ({ ...prev, targetUrl: targetUrl.trim() }));
+    setRequestError("");
+    setIsSaved(false);
+    setSaving(true);
     try {
-      await apiClient.updateMerchantWebhooks(merchantId || "me", {
+      const saved = await apiClient.updateMerchantWebhooks(merchantId || "me", {
         targetUrl: targetUrl.trim(),
         subscribedEvents: config.subscribedEvents,
         isActive: config.isActive,
       });
-    } catch {
-      // offline fallback
+      setConfig(saved);
+      setTargetUrl(saved.targetUrl);
+      onSaved(saved);
+      setIsSaved(true);
+    } catch (error) {
+      setRequestError(error instanceof Error ? error.message : "Could not save webhook settings.");
+    } finally {
+      setSaving(false);
     }
-    setIsSaved(true);
-    setTimeout(() => setIsSaved(false), 2500);
   };
 
   const handleTestPing = async () => {
     setIsPinging(true);
     setPingSuccess(null);
-
+    setRequestError("");
     try {
       const res = await apiClient.testMerchantWebhook(merchantId || "me");
-      setLogs((prev) => [res.log, ...prev]);
-      setPingSuccess(`HTTP ${res.log.status} ${res.log.statusText} — Delivered in ${res.log.durationMs}ms`);
-    } catch {
-      // Fallback local ping
-      const newLog: WebhookDeliveryLog = {
-        id: `wh-test-${Date.now()}`,
-        event: "order.in_transit",
-        trackingNumber: "ND-LK-890216",
-        status: 200,
-        statusText: "OK",
-        timestamp: new Date().toISOString().replace("T", " ").slice(0, 19),
-        durationMs: Math.floor(45 + Math.random() * 40),
-        payloadSummary: '{"event":"order.in_transit","tracking_number":"ND-LK-890216","hub":"Central Colombo"}',
-      };
-      setLogs((prev) => [newLog, ...prev]);
-      setPingSuccess(`HTTP 200 OK — Delivered in ${newLog.durationMs}ms`);
+      setLogs(prev => [res.log, ...prev.filter(log => log.id !== res.log.id)]);
+      if (res.log.status !== null && res.log.status >= 200 && res.log.status < 300) {
+        setPingSuccess(`Endpoint acknowledged the test with HTTP ${res.log.status} in ${res.log.durationMs} ms.`);
+      } else {
+        setRequestError(`Test delivery failed. ${res.log.statusText}`);
+      }
+    } catch (error) {
+      setRequestError(error instanceof Error ? error.message : "Could not send the test webhook.");
     } finally {
       setIsPinging(false);
-      setTimeout(() => setPingSuccess(null), 4000);
     }
   };
 
@@ -137,7 +165,7 @@ export function WebhooksTab({ merchantId, initialConfig, initialLogs }: Webhooks
             <Button
               variant="outline"
               size="sm"
-              disabled={isPinging}
+              disabled={isPinging || saving || !initialConfig.targetUrl || targetUrl.trim() !== initialConfig.targetUrl}
               onClick={handleTestPing}
               className="text-[#064E3B] font-semibold flex items-center gap-1.5"
             >
@@ -147,6 +175,7 @@ export function WebhooksTab({ merchantId, initialConfig, initialLogs }: Webhooks
           </div>
         </div>
 
+        {requestError && <p role="alert" className="mt-3 text-sm text-red-700">{requestError}</p>}
         {pingSuccess && (
           <div className="mt-4 p-3 bg-emerald-50 border border-emerald-200 text-[#064E3B] text-xs rounded-lg font-medium flex items-center justify-between">
             <div className="flex items-center gap-1.5">
@@ -168,6 +197,7 @@ export function WebhooksTab({ merchantId, initialConfig, initialLogs }: Webhooks
                 type="url"
                 value={targetUrl}
                 onChange={(e) => {
+                  setIsSaved(false);
                   setTargetUrl(e.target.value);
                   if (urlError) setUrlError(null);
                 }}
@@ -180,10 +210,11 @@ export function WebhooksTab({ merchantId, initialConfig, initialLogs }: Webhooks
               <Button
                 variant="primary"
                 size="sm"
+                disabled={saving}
                 onClick={handleSaveConfig}
                 className="whitespace-nowrap font-bold"
               >
-                {isSaved ? "Saved!" : "Save Endpoint"}
+                {saving ? "Saving…" : isSaved ? "Saved!" : "Save Endpoint"}
               </Button>
             </div>
             {urlError ? (
@@ -198,6 +229,13 @@ export function WebhooksTab({ merchantId, initialConfig, initialLogs }: Webhooks
             )}
           </div>
 
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={config.isActive} onChange={e => {
+              setIsSaved(false);
+              setConfig({ ...config, isActive: e.target.checked });
+            }} />
+            Enable automatic delivery for selected events
+          </label>
           {/* Webhook Secret */}
           <div className="bg-[#F8FAF8] border border-[#E5E7EB] rounded-xl p-4">
             <span className="text-xs font-bold text-gray-900 block mb-1">
@@ -205,18 +243,35 @@ export function WebhooksTab({ merchantId, initialConfig, initialLogs }: Webhooks
             </span>
             <div className="flex items-center gap-2">
               <input
-                type="password"
+                id="merchant-webhook-secret"
+                aria-label="Webhook signing secret"
+                type={showSecret ? "text" : "password"}
                 readOnly
                 value={config.secretKey}
                 className="w-full text-xs font-mono bg-white border border-[#E5E7EB] rounded-lg px-3 py-2 text-gray-800"
               />
               <Button
+                type="button"
                 variant="secondary"
                 size="sm"
-                onClick={() => {
-                  navigator.clipboard.writeText(config.secretKey);
-                  setCopiedSecret(true);
-                  setTimeout(() => setCopiedSecret(false), 2000);
+                aria-controls="merchant-webhook-secret"
+                disabled={!config.secretKey}
+                onClick={() => setShowSecret(visible => !visible)}
+              >
+                {showSecret ? "Hide" : "Show"}
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={!config.secretKey}
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(config.secretKey);
+                    setCopiedSecret(true);
+                    setTimeout(() => setCopiedSecret(false), 2000);
+                  } catch {
+                    setRequestError("Clipboard access failed.");
+                  }
                 }}
               >
                 {copiedSecret ? "Copied!" : "Copy Secret"}
@@ -281,6 +336,7 @@ export function WebhooksTab({ merchantId, initialConfig, initialLogs }: Webhooks
           <span className="text-xs text-gray-400 font-mono">Auto-Retry on failure (3x)</span>
         </div>
 
+        {logError && <p role="status" className="px-6 py-2 text-sm">{logError}</p>}
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-gray-50 text-gray-600 font-semibold border-b border-[#E5E7EB]">
@@ -296,7 +352,7 @@ export function WebhooksTab({ merchantId, initialConfig, initialLogs }: Webhooks
               {logs.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="px-6 py-8 text-center text-gray-500">
-                    No webhook deliveries logged yet. Click &quot;Send Test Webhook&quot; above to simulate an event.
+                    No webhook deliveries logged yet. Click &quot;Send Test Webhook&quot; above to send a test event.
                   </td>
                 </tr>
               ) : (
@@ -309,8 +365,8 @@ export function WebhooksTab({ merchantId, initialConfig, initialLogs }: Webhooks
                       {log.trackingNumber}
                     </td>
                     <td className="px-6 py-3.5">
-                      <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-100 text-emerald-800">
-                        {log.status} {log.statusText}
+                      <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 text-slate-800">
+                        {log.statusText}
                       </span>
                     </td>
                     <td className="px-6 py-3.5 text-gray-600">

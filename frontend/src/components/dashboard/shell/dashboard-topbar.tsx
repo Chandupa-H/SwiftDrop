@@ -4,21 +4,24 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
-import { Bell, Menu, Search, ArrowLeft, Home, LogOut, Key, ChevronDown, Package } from "lucide-react";
+import { Bell, Menu, Search, ArrowLeft, Home, LogOut, Key, ChevronDown, Package, User } from "lucide-react";
 import { getTopbarTitle } from "@/lib/dashboard/topbar";
 import type { DashboardRoleConfig, DashboardUser } from "@/lib/dashboard/types";
 import { logoutAction } from "@/lib/auth/logout";
+import { ThemeToggle, ThemeToggleMenuItem } from "./theme-toggle";
 
 export function DashboardTopbar({
   config,
   userSlot,
   unreadNotifications,
+  notificationSlot,
   mobileMenuOpen,
   onMenuOpen,
 }: {
   config: DashboardRoleConfig;
   userSlot: React.ReactNode;
   unreadNotifications: number;
+  notificationSlot?: React.ReactNode;
   mobileMenuOpen: boolean;
   onMenuOpen: () => void;
 }) {
@@ -26,6 +29,7 @@ export function DashboardTopbar({
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const pathname = usePathname();
   const router = useRouter();
+  const searchParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
 
   useEffect(() => {
     if (mobileSearchOpen) searchRef.current?.focus();
@@ -62,7 +66,7 @@ export function DashboardTopbar({
             className="dashboard-page-title"
             aria-live={config.topbarTitle ? undefined : "polite"}
           >
-            {getTopbarTitle(config, pathname)}
+            {getTopbarTitle(config, pathname, searchParams)}
           </div>
         </div>
 
@@ -84,7 +88,11 @@ export function DashboardTopbar({
               } else if (event.key === "Enter") {
                 const term = event.currentTarget.value.trim();
                 if (term) {
-                  if (config.role === "customer") {
+                  if (config.role === "courier") {
+                    router.push(`/courier/dashboard?tracking_id=${encodeURIComponent(term)}`);
+                    setMobileSearchOpen(false);
+                    event.currentTarget.blur();
+                  } else if (config.role === "customer") {
                     router.push(`/customer/track?id=${encodeURIComponent(term)}`);
                   }
                 }
@@ -109,8 +117,9 @@ export function DashboardTopbar({
           </button>
         </div>
 
-        <div className="dashboard-topbar-actions">
-          <NotificationsPopover unreadCount={unreadNotifications} />
+        <div className="dashboard-topbar-actions flex items-center gap-2">
+          <ThemeToggle />
+          {notificationSlot ?? <NotificationsPopover unreadCount={unreadNotifications} />}
           {userSlot}
         </div>
       </div>
@@ -118,7 +127,11 @@ export function DashboardTopbar({
   );
 }
 
-function NotificationsPopover({ unreadCount }: { unreadCount: number }) {
+export function NotificationsPopover({ unreadCount, messages, onRead }: {
+  unreadCount: number;
+  messages?: string[];
+  onRead?: () => void;
+}) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -153,7 +166,7 @@ function NotificationsPopover({ unreadCount }: { unreadCount: number }) {
         aria-label={`Notifications${unreadCount > 0 ? `, ${unreadCount} unread` : ""}`}
         aria-expanded={open}
         aria-controls="dashboard-notifications-popover"
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => { setOpen((value) => !value); onRead?.(); }}
       >
         <Bell aria-hidden="true" />
         {unreadCount > 0 && <span className="dashboard-notification-dot" aria-hidden="true" />}
@@ -167,7 +180,9 @@ function NotificationsPopover({ unreadCount }: { unreadCount: number }) {
         >
           <h2>Notifications</h2>
           <ul aria-live="polite">
-            {unreadCount === 0 ? (
+            {messages?.length ? messages.map((message, index) => (
+              <li key={index}>{message}</li>
+            )) : unreadCount === 0 ? (
               <li>No new notifications</li>
             ) : (
               <li>{unreadCount} unread notification{unreadCount === 1 ? "" : "s"}</li>
@@ -227,6 +242,9 @@ export function TopbarProfileLink({
     });
   };
 
+  const isCourier = user.roleLabel.toLowerCase() === "courier";
+  const isCustomer = user.roleLabel.toLowerCase() === "customer";
+
   return (
     <div className="relative" ref={rootRef}>
       <Link
@@ -268,15 +286,15 @@ export function TopbarProfileLink({
       {/* Account Popover Menu */}
       {isOpen && (
         <div
-          className="absolute right-0 top-full mt-2 w-64 rounded-xl border border-[#E5E7EB] bg-white p-2 shadow-2xl z-50 text-xs animate-in fade-in duration-150"
+          className="absolute right-0 top-full mt-2 w-64 rounded-xl border border-[#E5E7EB] dark:border-[#1c422e] bg-white dark:bg-[#0e2419] p-2 shadow-2xl z-50 text-xs animate-in fade-in duration-150"
           role="menu"
         >
           {/* User Info Header */}
-          <div className="p-3 border-b border-[#E5E7EB] bg-[#F8FAF8] rounded-lg mb-1">
-            <span className="font-bold text-gray-900 block truncate text-sm">
+          <div className="p-3 border-b border-[#E5E7EB] dark:border-[#1c422e] bg-[#F8FAF8] dark:bg-[#143625] rounded-lg mb-1 flex items-center justify-between gap-2">
+            <span className="font-bold text-gray-900 dark:text-gray-100 truncate text-sm">
               {user.name}
             </span>
-            <span className="text-[11px] text-[#064E3B] font-semibold bg-emerald-100 px-2 py-0.5 rounded-full inline-block mt-1">
+            <span className="text-[11px] text-[#064E3B] dark:text-[#22c55e] font-semibold bg-emerald-100 dark:bg-emerald-950/60 px-2 py-0.5 rounded-full shrink-0">
               {user.roleLabel}
             </span>
           </div>
@@ -286,47 +304,75 @@ export function TopbarProfileLink({
             <Link
               href="/"
               onClick={() => setIsOpen(false)}
-              className="flex items-center gap-2.5 px-3 py-2 rounded-lg text-gray-700 hover:bg-[#F0FDF4] hover:text-[#064E3B] font-medium transition-colors"
+              className="flex items-center gap-2.5 px-3 py-2 rounded-lg text-gray-700 dark:text-gray-300 hover:bg-[#F0FDF4] hover:text-[#064E3B] dark:hover:bg-[#143525] dark:hover:text-[#22c55e] font-medium transition-colors"
               role="menuitem"
             >
-              <Home className="w-4 h-4 text-[#064E3B]" />
+              <Home className="w-4 h-4 text-[#064E3B] dark:text-[#22c55e]" />
               <span>Return to Home Page</span>
             </Link>
 
-            <Link
-              href="/merchant/dashboard?tab=orders"
-              onClick={() => setIsOpen(false)}
-              className="flex items-center gap-2.5 px-3 py-2 rounded-lg text-gray-700 hover:bg-[#F0FDF4] hover:text-[#064E3B] font-medium transition-colors"
-              role="menuitem"
-            >
-              <Package className="w-4 h-4 text-gray-500" />
-              <span>All Shipments</span>
-            </Link>
+            {isCustomer ? (
+              <>
+                <Link
+                  href={profileHref || "/customer/profile"}
+                  onClick={() => setIsOpen(false)}
+                  className="flex items-center gap-2.5 px-3 py-2 rounded-lg text-gray-700 dark:text-gray-300 hover:bg-[#F0FDF4] hover:text-[#064E3B] dark:hover:bg-[#143525] dark:hover:text-[#22c55e] font-medium transition-colors"
+                  role="menuitem"
+                >
+                  <User className="w-4 h-4 text-gray-500 dark:text-gray-400" />
+                  <span>Customer Profile</span>
+                </Link>
 
-            {profileHref && (
-              <Link
-                href={profileHref}
-                onClick={() => setIsOpen(false)}
-                className="flex items-center gap-2.5 px-3 py-2 rounded-lg text-gray-700 hover:bg-[#F0FDF4] hover:text-[#064E3B] font-medium transition-colors"
-                role="menuitem"
-              >
-                <Key className="w-4 h-4 text-gray-500" />
-                <span>API Keys & Integrations</span>
-              </Link>
+                <Link
+                  href="/customer/history"
+                  onClick={() => setIsOpen(false)}
+                  className="flex items-center gap-2.5 px-3 py-2 rounded-lg text-gray-700 dark:text-gray-300 hover:bg-[#F0FDF4] hover:text-[#064E3B] dark:hover:bg-[#143525] dark:hover:text-[#22c55e] font-medium transition-colors"
+                  role="menuitem"
+                >
+                  <Package className="w-4 h-4 text-gray-500 dark:text-gray-400" />
+                  <span>All Shipments</span>
+                </Link>
+              </>
+            ) : (
+              <>
+                <Link
+                  href={isCourier ? "/courier/deliveries" : "/merchant/dashboard?tab=orders"}
+                  onClick={() => setIsOpen(false)}
+                  className="flex items-center gap-2.5 px-3 py-2 rounded-lg text-gray-700 dark:text-gray-300 hover:bg-[#F0FDF4] hover:text-[#064E3B] dark:hover:bg-[#143525] dark:hover:text-[#22c55e] font-medium transition-colors"
+                  role="menuitem"
+                >
+                  <Package className="w-4 h-4 text-gray-500 dark:text-gray-400" />
+                  <span>{isCourier ? "Assigned Deliveries" : "All Shipments"}</span>
+                </Link>
+
+                {profileHref && (
+                  <Link
+                    href={profileHref}
+                    onClick={() => setIsOpen(false)}
+                    className="flex items-center gap-2.5 px-3 py-2 rounded-lg text-gray-700 dark:text-gray-300 hover:bg-[#F0FDF4] hover:text-[#064E3B] dark:hover:bg-[#143525] dark:hover:text-[#22c55e] font-medium transition-colors"
+                    role="menuitem"
+                  >
+                    <Key className="w-4 h-4 text-gray-500 dark:text-gray-400" />
+                    <span>{isCourier ? "My Profile" : "API Keys & Integrations"}</span>
+                  </Link>
+                )}
+              </>
             )}
           </div>
 
-          <div className="border-t border-[#E5E7EB] my-1" />
+          <div className="border-t border-[#E5E7EB] dark:border-[#1c422e] my-1" />
+          <ThemeToggleMenuItem />
+          <div className="border-t border-[#E5E7EB] dark:border-[#1c422e] my-1" />
 
           {/* Sign Out Action */}
           <button
             type="button"
             disabled={isLoggingOut}
             onClick={handleLogout}
-            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-red-600 hover:bg-red-50 font-semibold transition-colors text-left"
+            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 font-semibold transition-colors text-left"
             role="menuitem"
           >
-            <LogOut className="w-4 h-4 text-red-600" />
+            <LogOut className="w-4 h-4 text-red-600 dark:text-red-400" />
             <span>{isLoggingOut ? "Signing out..." : "Log out"}</span>
           </button>
         </div>

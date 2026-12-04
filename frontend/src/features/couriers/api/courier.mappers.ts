@@ -1,5 +1,4 @@
 import {
-  formatTime,
   formatDateTime,
   getDateKeyInTimeZone,
   getWeekdayInTimeZone,
@@ -88,7 +87,7 @@ export function mapParcelListItem(dto: ParcelListItemDTO): ParcelListItem {
     destination: dto.destination,
     status: dto.status as CourierParcelStatus,
     assignedAt: dto.assigned_at,
-    assignedAtDisplay: formatTime(dto.assigned_at),
+    assignedAtDisplay: formatDateTime(dto.assigned_at),
     eta: dto.eta,
   };
 }
@@ -113,7 +112,7 @@ export function mapParcelDetail(dto: ParcelDetailDTO): ParcelDetail {
     addressLine: dto.address_line,
     status: dto.status as CourierParcelStatus,
     assignedAt: dto.assigned_at,
-    assignedAtDisplay: dto.assigned_at ? formatTime(dto.assigned_at) : "Not available",
+    assignedAtDisplay: dto.assigned_at ? formatDateTime(dto.assigned_at) : "Not available",
     eta: dto.eta,
     notes: dto.notes,
     timeline: dto.timeline.map(mapTimelineEvent),

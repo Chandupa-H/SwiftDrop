@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Literal
 from pydantic import BaseModel, EmailStr, ConfigDict, Field, field_validator
 from app.modules.merchants.models import ApprovalStatus
 
@@ -262,6 +262,7 @@ class MerchantOrderCreate(MerchantOrderBase):
 
 class MerchantOrderResponse(BaseModel):
     """Full order object matching frontend MerchantOrder interface."""
+    pickup_address: Optional[str] = Field(default=None, alias="pickupAddress")
     id: str
     tracking_number: str = Field(..., alias="trackingNumber", serialization_alias="trackingNumber")
     recipient_name: str = Field(..., alias="recipientName", serialization_alias="recipientName")
@@ -318,7 +319,7 @@ class ApiCredentialsResponse(BaseModel):
 
 
 class RegenerateKeyRequest(BaseModel):
-    key_type: str = "live"  # "live" | "test"
+    key_type: Literal["live", "test"] = "live"
 
 
 class WebhookConfigResponse(BaseModel):
@@ -345,7 +346,7 @@ class WebhookDeliveryLogResponse(BaseModel):
     id: str
     event: str
     tracking_number: str = Field(..., alias="trackingNumber", serialization_alias="trackingNumber")
-    status: int
+    status: Optional[int]
     status_text: str = Field(..., alias="statusText", serialization_alias="statusText")
     timestamp: str
     duration_ms: int = Field(..., alias="durationMs", serialization_alias="durationMs")

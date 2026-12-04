@@ -38,6 +38,11 @@ let courierProfileRequest: Promise<CourierProfileDTO> | null = null;
 let dashboardSummaryRequest: Promise<DashboardSummaryDTO> | null = null;
 const assignedParcelRequests = new Map<string, Promise<ParcelListDTO>>();
 
+export function invalidateCourierDeliveryRequests() {
+  assignedParcelRequests.clear();
+  dashboardSummaryRequest = null;
+}
+
 /** Get the authenticated courier's profile. */
 export async function getCourierProfile(): Promise<CourierMeDTO> {
   return apiClient.get<CourierMeDTO>("/couriers/courier/me");
@@ -250,7 +255,7 @@ export async function createCourierWebSocketTicket(): Promise<CourierWebSocketTi
  * Get full parcel details including masked phone and timeline.
  */
 export async function getParcelDetail(trackingId: string): Promise<ParcelDetailDTO> {
-  return apiClient.get<ParcelDetailDTO>(`/couriers/courier/parcels/${trackingId}`);
+  return apiClient.get<ParcelDetailDTO>(`/couriers/courier/parcels/${encodeURIComponent(trackingId)}`);
 }
 
 /**
@@ -260,7 +265,7 @@ export async function updateParcelStatus(
   trackingId: string,
   payload: ParcelStatusUpdateRequestDTO
 ): Promise<ParcelDetailDTO> {
-  return apiClient.patch<ParcelDetailDTO>(`/couriers/courier/parcels/${trackingId}/status`, payload);
+  return apiClient.patch<ParcelDetailDTO>(`/couriers/courier/parcels/${encodeURIComponent(trackingId)}/status`, payload);
 }
 
 export async function uploadDeliveryProof(

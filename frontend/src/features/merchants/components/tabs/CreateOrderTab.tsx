@@ -31,7 +31,6 @@ function getHubForCity(cityName: string): DeliveryDestination | undefined {
 }
 
 interface CreateOrderTabProps {
-  merchantId?: string;
   onOrderCreated: (newOrder: MerchantOrder) => void;
   onCancel: () => void;
 }
@@ -45,7 +44,7 @@ interface FormErrors {
   codAmount?: string;
 }
 
-export function CreateOrderTab({ merchantId, onOrderCreated, onCancel }: CreateOrderTabProps) {
+export function CreateOrderTab({ onOrderCreated, onCancel }: CreateOrderTabProps) {
   const [recipientName, setRecipientName] = useState("");
   const [recipientPhone, setRecipientPhone] = useState("+94 ");
   const [deliveryAddress, setDeliveryAddress] = useState("");
@@ -166,22 +165,8 @@ export function CreateOrderTab({ merchantId, onOrderCreated, onCancel }: CreateO
           ? `${lengthCm.trim() || "0"}x${widthCm.trim() || "0"}x${heightCm.trim() || "0"} cm`
           : "Standard Parcel";
 
-    let targetMerchantId = merchantId;
-    if (!targetMerchantId || targetMerchantId === "me") {
-      try {
-        const stored = localStorage.getItem("nexdrop_merchant_application");
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          if (parsed.merchant_id) {
-            targetMerchantId = String(parsed.merchant_id);
-          }
-        }
-      } catch { }
-    }
-    const finalMerchantId = targetMerchantId || "me";
-
     try {
-      const created = await apiClient.createMerchantOrder(finalMerchantId, {
+      const created = await apiClient.createMerchantOrder("me", {
         recipient_name: recipientName.trim(),
         recipient_phone: recipientPhone.trim(),
         delivery_address: deliveryAddress.trim(),
@@ -193,32 +178,11 @@ export function CreateOrderTab({ merchantId, onOrderCreated, onCancel }: CreateO
         special_instructions: specialInstructions.trim() || undefined,
       });
 
-      setIsSubmitting(false);
       onOrderCreated(created);
-    } catch {
-      // Fallback optimistic creation if backend is offline
-      const randomSuffix = Math.floor(100000 + Math.random() * 900000);
-      const trackingNumber = `ND-LK-${randomSuffix}`;
-
-      const fallbackOrder: MerchantOrder = {
-        id: `ord-${Date.now()}`,
-        trackingNumber,
-        recipientName: recipientName.trim(),
-        recipientPhone: recipientPhone.trim(),
-        deliveryAddress: deliveryAddress.trim(),
-        deliveryCity,
-        status: "created",
-        weightKg: Number(weightKg) || 1.0,
-        dimensions: formattedDimensions,
-        codAmount: isCod ? Number(codAmount) || 0 : 0,
-        isPrepaid: !isCod,
-        estimatedDelivery: "Pending Courier Pickup",
-        createdAt: new Date().toISOString(),
-        specialInstructions: specialInstructions.trim() || undefined,
-      };
-
+    } catch (error) {
+      setSubmitError(error instanceof Error ? error.message : "Could not create this delivery.");
+    } finally {
       setIsSubmitting(false);
-      onOrderCreated(fallbackOrder);
     }
   };
 
@@ -232,7 +196,7 @@ export function CreateOrderTab({ merchantId, onOrderCreated, onCancel }: CreateO
               Create New Delivery Shipment
             </h2>
             <p className="text-xs text-gray-500 mt-0.5">
-              Book a courier pickup or register an e-commerce order manually into the NexDrop dispatch network.
+              The courier collects this parcel from the Business Address in your merchant profile and delivers it to the recipient below.
             </p>
           </div>
           <span className="text-xs bg-emerald-100 text-[#064E3B] font-semibold px-2.5 py-1 rounded-full">
@@ -252,7 +216,7 @@ export function CreateOrderTab({ merchantId, onOrderCreated, onCancel }: CreateO
           {/* Recipient Details */}
           <div className="space-y-3">
             <h3 className="font-bold uppercase tracking-wider text-gray-500 text-[11px]">
-              1. Recipient Information
+              1. Recipient Information · Drop-off
             </h3>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

@@ -7,8 +7,6 @@ import type { MerchantOrder, ApiCredentials, WebhookConfig, WebhookDeliveryLog }
 import {
   INITIAL_ORDERS,
   MOCK_API_CREDENTIALS,
-  MOCK_WEBHOOK_CONFIG,
-  MOCK_WEBHOOK_LOGS,
   calculateMerchantKpis,
 } from "../data/mock-merchant-data";
 import apiClient from "@/lib/api-client";
@@ -50,19 +48,19 @@ export function MerchantDashboardView() {
   // State: Orders, Credentials, Webhooks, Selected Order for Modal
   const [orders, setOrders] = useState<MerchantOrder[]>(INITIAL_ORDERS);
   const [credentials, setCredentials] = useState<ApiCredentials>(MOCK_API_CREDENTIALS);
-  const [webhookConfig, setWebhookConfig] = useState<WebhookConfig>(MOCK_WEBHOOK_CONFIG);
-  const [webhookLogs, setWebhookLogs] = useState<WebhookDeliveryLog[]>(MOCK_WEBHOOK_LOGS);
-  const [selectedOrder, setSelectedOrder] = useState<MerchantOrder | null>(null);
+  const [webhookConfig, setWebhookConfig] = useState<WebhookConfig>();
+  const [webhookLogs, setWebhookLogs] = useState<WebhookDeliveryLog[]>([]);
+  const [webhookLoadError, setWebhookLoadError] = useState("");
+  const [webhookLoadAttempt, setWebhookLoadAttempt] = useState(0);
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
   const [merchantId, setMerchantId] = useState<string>("me");
 
   // Dynamic Merchant details resolution (from login/registration or API)
   const [merchantProfile, setMerchantProfile] = useState<{
     businessName: string;
-    businessAddress: string;
   }>({
     businessName: "Merchant Portal",
-    businessAddress: "Colombo, Sri Lanka",
   });
 
   useEffect(() => {
@@ -87,7 +85,6 @@ export function MerchantDashboardView() {
       if (parsed.business_name) {
         setMerchantProfile({
           businessName: parsed.business_name,
-          businessAddress: parsed.business_address || "Colombo, Sri Lanka",
         });
       }
       if (parsed.merchant_id) {
@@ -106,8 +103,8 @@ export function MerchantDashboardView() {
         const [liveOrders, liveCreds, liveWh, liveLogs] = await Promise.allSettled([
           apiClient.getMerchantOrders(merchantIdToFetch),
           apiClient.getMerchantCredentials(merchantIdToFetch),
-          apiClient.getMerchantWebhooks(merchantIdToFetch),
-          apiClient.getMerchantWebhookLogs(merchantIdToFetch),
+          apiClient.getMerchantWebhooks("me"),
+          apiClient.getMerchantWebhookLogs("me"),
         ]);
 
         if (!isMounted) return;
@@ -124,8 +121,11 @@ export function MerchantDashboardView() {
             }));
           }
         }
-        if (liveWh.status === "fulfilled" && liveWh.value?.targetUrl) {
+        if (liveWh.status === "fulfilled" && liveLogs.status === "fulfilled") {
           setWebhookConfig(liveWh.value);
+          setWebhookLoadError("");
+        } else {
+          setWebhookLoadError("Could not load your webhook settings or delivery history.");
         }
         if (liveLogs.status === "fulfilled" && Array.isArray(liveLogs.value)) {
           setWebhookLogs(liveLogs.value);
@@ -140,8 +140,72 @@ export function MerchantDashboardView() {
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [webhookLoadAttempt, router]);
 
+  useEffect(() => {
+    let intervalId: number | undefined;
+    let isMounted = true;
+    let requestInFlight = false;
+
+    const refreshOrders = async () => {
+      if (document.visibilityState !== "visible" || requestInFlight) return;
+      requestInFlight = true;
+      try {
+        const latestOrders = await apiClient.getMerchantOrders(merchantId);
+        if (isMounted && Array.isArray(latestOrders)) {
+          setOrders(latestOrders);
+        }
+      } catch (error) {
+        console.error("Failed to refresh merchant orders", error);
+      } finally {
+        requestInFlight = false;
+      }
+    };
+
+    const stopPolling = () => {
+      if (intervalId !== undefined) {
+        window.clearInterval(intervalId);
+        intervalId = undefined;
+      }
+    };
+
+    const startPolling = () => {
+      stopPolling();
+      if (document.visibilityState === "visible") {
+        intervalId = window.setInterval(() => {
+          void refreshOrders();
+        }, 10_000);
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void refreshOrders();
+        startPolling();
+      } else {
+        stopPolling();
+      }
+    };
+
+    const handleWindowFocus = () => {
+      if (document.visibilityState === "visible") {
+        void refreshOrders();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("focus", handleWindowFocus);
+    startPolling();
+
+    return () => {
+      isMounted = false;
+      stopPolling();
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("focus", handleWindowFocus);
+    };
+  }, [merchantId]);
+
+  const selectedOrder = orders.find((order) => order.id === selectedOrderId) ?? null;
   const kpis = useMemo(() => calculateMerchantKpis(orders), [orders]);
 
   const handleOrderCreated = (newOrder: MerchantOrder) => {
@@ -253,7 +317,7 @@ export function MerchantDashboardView() {
           kpis={kpis}
           credentials={credentials}
           webhookConfig={webhookConfig}
-          onSelectOrder={(ord) => setSelectedOrder(ord)}
+          onSelectOrder={(ord) => setSelectedOrderId(ord.id)}
           onNavigateTab={handleTabChange}
         />
       )}
@@ -262,14 +326,13 @@ export function MerchantDashboardView() {
         <OrdersTab
           orders={orders}
           kpis={kpis}
-          onSelectOrder={(ord) => setSelectedOrder(ord)}
+          onSelectOrder={(ord) => setSelectedOrderId(ord.id)}
           onNavigateCreate={() => handleTabChange("create")}
         />
       )}
 
       {activeTab === "create" && (
         <CreateOrderTab
-          merchantId={merchantId}
           onOrderCreated={handleOrderCreated}
           onCancel={() => handleTabChange("orders")}
         />
@@ -283,9 +346,14 @@ export function MerchantDashboardView() {
         />
       )}
 
-      {activeTab === "webhooks" && (
+      {activeTab === "webhooks" && webhookLoadError && (
+        <div role="alert">{webhookLoadError} <button onClick={() => setWebhookLoadAttempt(n => n + 1)}>Retry</button></div>
+      )}
+      {activeTab === "webhooks" && !webhookLoadError && !webhookConfig && <p>Loading webhook settings…</p>}
+      {activeTab === "webhooks" && !webhookLoadError && webhookConfig && (
         <WebhooksTab
-          merchantId={merchantId}
+          onSaved={setWebhookConfig}
+          merchantId="me"
           initialConfig={webhookConfig}
           initialLogs={webhookLogs}
         />
@@ -296,9 +364,8 @@ export function MerchantDashboardView() {
       {/* Parcel Detail / Tracking Journey Modal */}
       <ParcelDetailModal
         order={selectedOrder}
-        onClose={() => setSelectedOrder(null)}
+        onClose={() => setSelectedOrderId(null)}
         merchantName={merchantProfile.businessName}
-        merchantAddress={merchantProfile.businessAddress}
       />
     </div>
   );

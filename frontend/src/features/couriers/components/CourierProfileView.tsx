@@ -201,6 +201,7 @@ export function CourierProfileView() {
         contact_phone: form.contact_phone.trim(),
       } satisfies CourierProfileUpdateDTO);
       setProfile(updatedProfile);
+      window.dispatchEvent(new Event("courier-profile-updated"));
       setForm({
         full_name: updatedProfile.full_name,
         contact_phone: updatedProfile.contact_phone,

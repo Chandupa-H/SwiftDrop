@@ -1,9 +1,10 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { getDeliveryHistory, push, state } = vi.hoisted(() => ({
+const { getDeliveryHistory, push, replace, state } = vi.hoisted(() => ({
   getDeliveryHistory: vi.fn(),
   push: vi.fn(),
+  replace: vi.fn(),
   state: { query: "" },
 }));
 
@@ -21,7 +22,7 @@ vi.mock("next/link", () => ({
 }));
 vi.mock("next/navigation", () => ({
   usePathname: () => "/courier/history",
-  useRouter: () => ({ push }),
+  useRouter: () => ({ push, replace }),
   useSearchParams: () => new URLSearchParams(state.query),
 }));
 
@@ -61,6 +62,13 @@ describe("DeliveryHistoryPage", () => {
     state.query = "";
     vi.clearAllMocks();
     getDeliveryHistory.mockResolvedValue(historyResponse);
+  });
+
+  it("returns to the last available page when the result set shrinks", async () => {
+    state.query = "page=3";
+    getDeliveryHistory.mockResolvedValue({ ...historyResponse, page: 3, items: [] });
+    render(<DeliveryHistoryPage />);
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/courier/history?page=1", { scroll: false }));
   });
 
   it("renders history cards, summary, status labels, recipient and failure reason", async () => {

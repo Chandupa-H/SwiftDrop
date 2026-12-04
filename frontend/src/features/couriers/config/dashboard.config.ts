@@ -12,7 +12,7 @@ export const courierDashboardConfig: DashboardRoleConfig = {
   homeHref: "/courier/dashboard",
   topbarTitle: "Courier Dashboard",
   profileHref: "/courier/profile",
-  searchPlaceholder: "Search parcels, customers...",
+  searchPlaceholder: "Enter a tracking ID",
   nav: [
     {
       id: "overview",

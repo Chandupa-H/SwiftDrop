@@ -7,7 +7,7 @@ const ROLE_DASHBOARD_MAP: Record<string, string> = {
   admin: "/admin/dashboard",
   courier: "/courier/dashboard",
   merchant: "/merchant/dashboard",
-  customer: "/",
+  customer: "/customer/dashboard",
   dispatcher: "/dispatcher/dashboard",
 };
 
@@ -68,7 +68,9 @@ export function isProtectedRoute(pathname: string): boolean {
     pathname === "/merchant/dashboard" ||
     pathname.startsWith("/merchant/dashboard") ||
     pathname === "/dispatcher" ||
-    pathname.startsWith("/dispatcher/")
+    pathname.startsWith("/dispatcher/") ||
+    pathname === "/customer" ||
+    pathname.startsWith("/customer/")
   );
 }
 
@@ -116,6 +118,17 @@ export function isRouteAllowedForRole(pathname: string, role?: string | null): b
       return true;
     }
     return normalizedRole === "merchant" || normalizedRole === "admin";
+  }
+
+  // Customer section: customer or admin
+  if (pathname === "/customer" || pathname.startsWith("/customer/")) {
+    if (
+      pathname === "/customer/register" ||
+      pathname.startsWith("/customer/register")
+    ) {
+      return true;
+    }
+    return normalizedRole === "customer" || normalizedRole === "admin";
   }
 
   // All other routes (e.g. public pages, /register, /customer/register, home) are open
@@ -170,25 +183,6 @@ export async function resolveUserRole(
   try {
     // 3. Browser-stored active role (e.g. merchant application submitted/approved)
     if (typeof window !== "undefined") {
-      const localRole = localStorage.getItem("nexdrop_user_role");
-      if (localRole && ["admin", "courier", "dispatcher", "customer", "merchant"].includes(localRole.toLowerCase())) {
-        // For merchant role, verify cached approval status before trusting it
-        if (localRole.toLowerCase() === "merchant") {
-          try {
-            const stored = localStorage.getItem("nexdrop_merchant_application");
-            if (stored) {
-              const parsed = JSON.parse(stored);
-              if (parsed?.approval_status === "approved") {
-                return "merchant";
-              }
-            }
-          } catch { }
-          // Merchant role in localStorage but no approved cached data — fall through to backend check
-        } else {
-          return localRole.trim().toLowerCase();
-        }
-      }
-
       // Check backend for merchant application by authenticated user email
       const { data: authData } = await supabase.auth.getUser();
       const email = authData?.user?.email;

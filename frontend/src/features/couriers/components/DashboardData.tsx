@@ -1,7 +1,10 @@
 "use client";
 
+import { useCourierRevision } from "./CourierUpdates";
+
 import { useEffect, useState } from "react";
 import {
+  invalidateCourierDeliveryRequests,
   getAssignedParcels,
   getCourierAccountProfile,
   getDashboardSummary,
@@ -56,6 +59,7 @@ async function fetchDashboardData(): Promise<DashboardDataState> {
  * Loads courier dashboard data through the same shared API client as other roles.
  */
 export function DashboardData() {
+  const revision = useCourierRevision();
   const [dashboard, setDashboard] = useState<DashboardDataState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -86,7 +90,7 @@ export function DashboardData() {
     return () => {
       active = false;
     };
-  }, [retryCount]);
+  }, [retryCount, revision]);
 
   if (isLoading) {
     return (
@@ -120,6 +124,10 @@ export function DashboardData() {
 
   return (
     <DashboardView
+      onDataChanged={() => {
+        invalidateCourierDeliveryRequests();
+        setRetryCount(count => count + 1);
+      }}
       greeting={getGreeting()}
       userName={dashboard.userName}
       summary={dashboard.summary}

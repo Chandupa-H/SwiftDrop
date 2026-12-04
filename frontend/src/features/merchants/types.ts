@@ -1,15 +1,13 @@
-export type OrderStatus =
-  | "created"
-  | "in_transit"
-  | "out_for_delivery"
-  | "delivered"
-  | "failed";
+import type { OrderStatus as SharedOrderStatus } from "./utils/order-status";
+
+export type OrderStatus = SharedOrderStatus;
 
 export interface MerchantOrder {
   id: string;
   trackingNumber: string;
   recipientName: string;
   recipientPhone: string;
+  pickupAddress?: string | null;
   deliveryAddress: string;
   deliveryCity: string;
   status: OrderStatus;
@@ -89,7 +87,7 @@ export interface WebhookDeliveryLog {
   id: string;
   event: string;
   trackingNumber: string;
-  status: number;
+  status: number | null;
   statusText: string;
   timestamp: string;
   durationMs: number;

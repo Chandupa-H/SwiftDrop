@@ -2,6 +2,8 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import Optional, List
 from zoneinfo import ZoneInfo
 from fastapi import HTTPException, status as http_status
+from app.integrations.websockets.courier_events import publish_parcel_status_event
+from app.modules.webhooks.service import change_status
 from app.modules.couriers.models import Courier
 from app.modules.couriers.schemas import (
     CourierCreate,
@@ -85,10 +87,7 @@ class CourierService:
             parcel_id=row["parcel_id"],
             tracking_number=row["tracking_number"],
             status=row["status"],
-            pickup_address=row["pickup_address"]
-            or ", ".join(
-                part for part in (row["sender_address"], row["sender_city"]) if part
-            ),
+            pickup_address=row["pickup_address"],
             dropoff_address=", ".join(
                 part for part in (row["delivery_address"], row["delivery_city"]) if part
             ),
@@ -225,7 +224,9 @@ class CourierService:
                 status_code=http_status.HTTP_409_CONFLICT,
                 detail=f"Invalid transition from '{parcel.status.value}' to '{next_status.value}'",
             )
-        parcel.status = next_status
+        await change_status(self.repository.session, parcel, next_status,
+                            failed=next_status == ParcelStatus.CANCELLED and bool(failure_reason),
+                            failure_reason=failure_reason)
         if failure_reason is not None:
             parcel.failure_reason = failure_reason
 
@@ -248,7 +249,13 @@ class CourierService:
             await self.repository.complete_assignment(
                 courier_id, delivery_id, occurred_at
             )
-        return await self.get_assigned_delivery(courier_id, delivery_id)
+        delivery = await self.get_assigned_delivery(courier_id, delivery_id)
+        await self.repository.session.commit()
+        if delivery:
+            await publish_parcel_status_event(
+                delivery.tracking_number, courier_id, next_status.value, delivery_id
+            )
+        return delivery
 
     async def post_courier_location(
         self, courier: Courier, payload: CourierLocationUpdateRequest

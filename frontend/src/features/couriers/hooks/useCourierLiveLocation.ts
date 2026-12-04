@@ -46,6 +46,7 @@ export function useCourierLiveLocation() {
   const [error, setError] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
 
+  const sessionRef = useRef(0);
   const trackingRef = useRef(false);
   const watchIdRef = useRef<number | null>(null);
   const updateIntervalRef = useRef<number | null>(null);
@@ -60,19 +61,22 @@ export function useCourierLiveLocation() {
     const position = latestPositionRef.current;
     if (!position || sendingRef.current || !trackingRef.current) return;
 
+    const session = sessionRef.current;
     sendingRef.current = true;
     try {
       const response = await postCourierLocation(position);
+      if (session !== sessionRef.current) return;
       setSyncError(null);
       if (response.accepted) setLocation(response.location);
     } catch (requestError) {
+      if (session !== sessionRef.current) return;
       setSyncError(
         requestError instanceof Error
           ? requestError.message
           : "Unable to send your location to the server."
       );
     } finally {
-      sendingRef.current = false;
+      if (session === sessionRef.current) sendingRef.current = false;
     }
   }, []);
 
@@ -96,18 +100,21 @@ export function useCourierLiveLocation() {
       return;
     }
 
+    const session = sessionRef.current;
     setSocketStatus("connecting");
     try {
       const { ticket } = await createCourierLocationWebSocketTicket();
-      if (!trackingRef.current) return;
+      if (session !== sessionRef.current || !trackingRef.current) return;
       const socket = new WebSocket(getLocationWebSocketUrl(ticket));
       socketRef.current = socket;
 
       socket.onopen = () => {
+        if (session !== sessionRef.current) return;
         setSocketStatus("connected");
         reconnectAttemptsRef.current = 0;
       };
       socket.onmessage = (event) => {
+        if (session !== sessionRef.current) return;
         let message: unknown;
         try {
           message = JSON.parse(event.data);
@@ -125,13 +132,15 @@ export function useCourierLiveLocation() {
           setLocation(message.data);
         }
       };
-      socket.onerror = () => setSocketStatus("error");
+      socket.onerror = () => { if (session === sessionRef.current) setSocketStatus("error"); };
       socket.onclose = () => {
-        if (socketRef.current === socket) socketRef.current = null;
+        if (socketRef.current !== socket) return;
+        socketRef.current = null;
         setSocketStatus("disconnected");
         scheduleReconnect();
       };
     } catch (requestError) {
+      if (session !== sessionRef.current) return;
       setSocketStatus("error");
       setSyncError(
         requestError instanceof Error
@@ -143,6 +152,10 @@ export function useCourierLiveLocation() {
   }, [scheduleReconnect]);
 
   const stopTracking = useCallback(() => {
+    sessionRef.current++;
+    latestPositionRef.current = null;
+    reconnectAttemptsRef.current = 0;
+    sendingRef.current = false;
     trackingRef.current = false;
     if (watchIdRef.current !== null) {
       navigator.geolocation.clearWatch(watchIdRef.current);
@@ -158,6 +171,8 @@ export function useCourierLiveLocation() {
     }
     socketRef.current?.close();
     socketRef.current = null;
+    setLocation(null);
+    setSyncError(null);
     setTrackingStatus("idle");
     setSocketStatus("disconnected");
   }, []);
@@ -174,11 +189,13 @@ export function useCourierLiveLocation() {
     setSyncError(null);
     setTrackingStatus("requesting");
     trackingRef.current = true;
+    const session = sessionRef.current;
     void connectWebSocket();
 
     try {
       watchIdRef.current = navigator.geolocation.watchPosition(
         (position) => {
+          if (session !== sessionRef.current) return;
           const nextPosition: CourierLocationUpdateDTO = {
             lat: position.coords.latitude,
             lng: position.coords.longitude,
@@ -200,6 +217,7 @@ export function useCourierLiveLocation() {
           void sendLatestPosition();
         },
         (positionError) => {
+          if (session !== sessionRef.current) return;
           stopTracking();
           setTrackingStatus("error");
           setError(
@@ -232,20 +250,8 @@ export function useCourierLiveLocation() {
 
   useEffect(() => {
     reconnectRef.current = () => void connectWebSocket();
-    return () => {
-      trackingRef.current = false;
-      if (watchIdRef.current !== null) {
-        navigator.geolocation.clearWatch(watchIdRef.current);
-      }
-      if (updateIntervalRef.current !== null) {
-        window.clearInterval(updateIntervalRef.current);
-      }
-      if (reconnectTimerRef.current !== null) {
-        window.clearTimeout(reconnectTimerRef.current);
-      }
-      socketRef.current?.close();
-    };
-  }, [connectWebSocket]);
+    return stopTracking;
+  }, [connectWebSocket, stopTracking]);
 
   return {
     trackingStatus,

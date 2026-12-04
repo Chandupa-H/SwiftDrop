@@ -10,12 +10,20 @@ export function TopbarUser({ profileHref }: { profileHref: string }) {
   const [user, setUser] = useState<DashboardUser | null>(null);
   const [loadError, setLoadError] = useState(false);
 
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    const refresh = () => setVersion(value => value + 1);
+    window.addEventListener("courier-profile-updated", refresh);
+    return () => window.removeEventListener("courier-profile-updated", refresh);
+  }, []);
+
   useEffect(() => {
     let active = true;
     getCourierAccountProfile()
       .then((profileDto) => {
         if (!active) return;
         const profile = mapCourierProfile(profileDto);
+        setLoadError(false);
         setUser({
           id: profile.id,
           name: profile.fullName,
@@ -32,7 +40,7 @@ export function TopbarUser({ profileHref }: { profileHref: string }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [version]);
 
   if (loadError) {
     return (

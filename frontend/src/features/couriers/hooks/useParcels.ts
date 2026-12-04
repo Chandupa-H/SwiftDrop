@@ -18,7 +18,8 @@ export function useParcels(
   filter: TableFilter,
   page: number,
   initialParcels: ParcelListItem[],
-  initialTotal: number
+  initialTotal: number,
+  onPageChange: (page: number) => void
 ) {
   const [state, setState] = useState<ParcelsState>({
     parcels: sortCourierParcelsByStatus(initialParcels),
@@ -54,6 +55,11 @@ export function useParcels(
     getParcelsForFilter(filter, page, COURIER_PARCEL_PAGE_SIZE)
       .then((response) => {
         if (controller.signal.aborted) return;
+        const lastPage = Math.max(1, Math.ceil(response.total / COURIER_PARCEL_PAGE_SIZE));
+        if (page > lastPage) {
+          onPageChange(lastPage);
+          return;
+        }
         const sortedParcels = sortCourierParcelsByStatus(
           response.items.map(mapParcelListItem)
         );
@@ -77,7 +83,7 @@ export function useParcels(
     return () => {
       controller.abort();
     };
-  }, [filter, page, initialParcels, initialTotal, requestVersion]);
+  }, [filter, page, initialParcels, initialTotal, requestVersion, onPageChange]);
 
   return {
     parcels: state.parcels,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -21,7 +21,6 @@ import type {
 } from "../types";
 import type { DonutSegment } from "@/lib/dashboard/types";
 import { useParcels } from "../hooks/useParcels";
-import { useCourierNotifications } from "../hooks/useCourierNotifications";
 
 import { BarChart, DonutChart } from "@/components/dashboard";
 
@@ -30,6 +29,7 @@ import { ParcelDetailsDrawer } from "./ParcelDetailsDrawer";
 import { CourierLiveLocationPanel } from "./CourierLiveLocationPanel";
 
 export interface DashboardViewProps {
+  onDataChanged: () => void;
   greeting: string;
   userName: string;
   summary: DashboardSummary;
@@ -43,6 +43,7 @@ export interface DashboardViewProps {
  * Manages filter state, drawer state, and composes all building blocks.
  */
 export function DashboardView({
+  onDataChanged,
   greeting,
   userName,
   summary,
@@ -58,14 +59,7 @@ export function DashboardView({
   // State: active filter (driven by KPI cards)
   const [activeFilter, setActiveFilter] = useState<TableFilter>("all");
   const [parcelPage, setParcelPage] = useState(1);
-  const filteredParcels = useParcels(activeFilter, parcelPage, parcels, parcelsTotal);
-
-  // Live WebSocket notifications — auto-refresh parcel list when status changes
-  const handleParcelStatusChanged = useCallback(() => {
-    filteredParcels.refetch();
-  }, [filteredParcels]);
-
-  useCourierNotifications({ onParcelStatusChanged: handleParcelStatusChanged });
+  const filteredParcels = useParcels(activeFilter, parcelPage, parcels, parcelsTotal, setParcelPage);
 
   const handleFilterChange = (filter: TableFilter) => {
     setActiveFilter(filter);
@@ -150,7 +144,7 @@ export function DashboardView({
 
   const handleStatusUpdated = (options?: { closeDrawer?: boolean }) => {
     filteredParcels.refetch();
-    router.refresh();
+    onDataChanged();
     if (options?.closeDrawer !== false) {
       handleCloseDrawer();
     }
@@ -325,6 +319,7 @@ export function DashboardView({
       {/* Drawer */}
       {(drawerOpen || requestedTrackingId !== null) && activeTrackingId && (
         <ParcelDetailsDrawer
+          key={activeTrackingId}
           trackingId={activeTrackingId}
           action={requestedTrackingId ? undefined : drawerAction}
           onClose={handleCloseDrawer}

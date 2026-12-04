@@ -7,24 +7,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_optional_db
+from app.modules.users.models import User, UserRole
 from app.modules.merchants.models import Merchant, ApprovalStatus
 
 logger = logging.getLogger(__name__)
-
-# In-memory mock merchant for offline mode / demo testing
-MOCK_APPROVED_MERCHANT = {
-    "id": 1,
-    "user_id": 101,
-    "business_name": "Ceylon Crafts & Tea Exports (Pvt) Ltd",
-    "registration_number": "PV12984-2024",
-    "contact_phone": "+94 77 123 4567",
-    "business_address": "No. 45/2, Galle Road, Bambalapitiya, Colombo 04",
-    "approval_status": ApprovalStatus.APPROVED,
-    "api_key": "nd_live_89a3f2d1e07b8c94a62174bf903d5e82",
-    "test_api_key": "nd_test_12e4f6a8b0c2d4e6f8a0b2c4d6e8f0a2",
-    "client_id": "nd_client_ceyloncrafts_01",
-    "client_secret": "nd_secret_994a32e18b0c72f4e69d12a80b5c43d2",
-}
 
 # In-memory OAuth token cache: token -> (merchant_id, expires_at)
 _OAUTH_TOKEN_CACHE: dict[str, tuple[int, float]] = {}
@@ -69,6 +55,9 @@ async def get_authenticated_merchant(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    if session is None:
+        raise HTTPException(503, "Database connection is required for merchant authentication.")
+
     # 1. Check if token_candidate is an OAuth token
     if token_candidate in _OAUTH_TOKEN_CACHE:
         merchant_id, expires_at = _OAUTH_TOKEN_CACHE[token_candidate]
@@ -79,47 +68,15 @@ async def get_authenticated_merchant(
                 detail="OAuth access token has expired. Please request a new token.",
                 headers={"WWW-Authenticate": "Bearer"},
             )
-        # Fetch merchant by ID
-        if session:
-            stmt = select(Merchant).where(Merchant.id == merchant_id)
-            result = await session.execute(stmt)
-            merchant = result.scalar_one_or_none()
-            if merchant:
-                _validate_merchant_approval(merchant)
-                return merchant
-
-    # 2. Check Database for matching api_key or test_api_key
-    if session:
-        stmt = select(Merchant).where(
+        stmt = active_merchants().where(Merchant.id == merchant_id)
+    else:
+        stmt = active_merchants().where(
             (Merchant.api_key == token_candidate) | (Merchant.test_api_key == token_candidate)
         )
-        result = await session.execute(stmt)
-        merchant = result.scalar_one_or_none()
-        if merchant:
-            _validate_merchant_approval(merchant)
-            return merchant
-
-    # 3. Offline / Demo Fallback Check
-    mock_keys = [
-        MOCK_APPROVED_MERCHANT["api_key"],
-        MOCK_APPROVED_MERCHANT["test_api_key"],
-    ]
-    if token_candidate in mock_keys or token_candidate.startswith("nd_live_") or token_candidate.startswith("nd_test_"):
-        # Create a mock merchant instance for offline development
-        mock_m = Merchant(
-            id=MOCK_APPROVED_MERCHANT["id"],
-            user_id=MOCK_APPROVED_MERCHANT["user_id"],
-            business_name=MOCK_APPROVED_MERCHANT["business_name"],
-            registration_number=MOCK_APPROVED_MERCHANT["registration_number"],
-            contact_phone=MOCK_APPROVED_MERCHANT["contact_phone"],
-            business_address=MOCK_APPROVED_MERCHANT["business_address"],
-            approval_status=MOCK_APPROVED_MERCHANT["approval_status"],
-            api_key=token_candidate,
-            test_api_key=MOCK_APPROVED_MERCHANT["test_api_key"],
-            client_id=MOCK_APPROVED_MERCHANT["client_id"],
-            client_secret=MOCK_APPROVED_MERCHANT["client_secret"],
-        )
-        return mock_m
+    merchant = await session.scalar(stmt)
+    if merchant:
+        _validate_merchant_approval(merchant)
+        return merchant
 
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -140,3 +97,9 @@ def _validate_merchant_approval(merchant: Merchant) -> None:
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"Merchant account was rejected: {merchant.rejection_reason or 'Contact support.'}",
         )
+
+
+def active_merchants():
+    return select(Merchant).join(User, User.id == Merchant.user_id).where(
+        User.is_active.is_(True), User.role == UserRole.MERCHANT
+    )

@@ -34,6 +34,7 @@ class WebhookConfigSchema(BaseModel):
         "order.out_for_delivery",
         "order.delivered",
         "order.failed",
+        "order.cancelled",
     ]
 
 
@@ -46,7 +47,7 @@ class WebhookTestPingRequest(BaseModel):
 
 class WebhookTestPingResponse(BaseModel):
     success: bool
-    status_code: int
+    status_code: Optional[int]
     status_text: str
     duration_ms: int
     payload_sent: dict
@@ -58,7 +59,7 @@ class WebhookLogResponse(BaseModel):
     id: str
     event: str
     tracking_number: Optional[str] = None
-    status: int
+    status: Optional[int]
     status_text: str
     timestamp: str
     duration_ms: int

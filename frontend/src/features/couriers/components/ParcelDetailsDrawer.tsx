@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ChangeEvent } from "react";
+import { useCourierRevision } from "./CourierUpdates";
 import Image from "next/image";
 import type { ParcelDetail, ActionType } from "../types";
 import {
@@ -34,6 +35,7 @@ export function ParcelDetailsDrawer({
   onStatusUpdated,
   onSuccessfulDelivery,
 }: ParcelDetailsDrawerProps) {
+  const revision = useCourierRevision();
   const [parcel, setParcel] = useState<ParcelDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -66,26 +68,28 @@ export function ParcelDetailsDrawer({
   }, [proofPreview]);
 
   useEffect(() => {
+    let active = true;
     const fetchParcel = async () => {
       try {
-        setLoading(true);
+
         setError(null);
         const dto = await getParcelDetail(trackingId);
-        setParcel(mapParcelDetail(dto));
-      } catch {
-        setError("Failed to load parcel details");
+        if (active) setParcel(mapParcelDetail(dto));
+      } catch (cause) {
+        if (active) setError(cause instanceof Error ? cause.message : "Failed to load parcel details");
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
-    fetchParcel();
-  }, [trackingId]);
+    void fetchParcel();
+    return () => { active = false; };
+  }, [trackingId, revision]);
 
   useEffect(() => {
     const dialog = document.getElementById(
       "parcel-drawer"
     ) as HTMLDialogElement | null;
-    if (dialog && !loading) {
+    if (dialog && !dialog.open) {
       dialog.showModal();
     }
   }, [loading]);
@@ -450,19 +454,21 @@ export function ParcelDetailsDrawer({
                   {/* Delivered */}
                   <button
                     type="button"
+                    aria-label="Mark as delivered"
                     onClick={() => { setResultError(null); setSelectedAction("delivered"); }}
                     className="flex min-h-14 flex-col items-start justify-center gap-0.5 rounded-xl border-2 border-emerald-300 bg-emerald-700 px-4 py-3 text-left transition hover:bg-emerald-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2"
                   >
-                    <span className="text-sm font-semibold text-white">Delivered →</span>
+                    <span className="text-sm font-semibold text-white">Mark as delivered</span>
                     <span className="text-xs text-emerald-100">Parcel handed to recipient</span>
                   </button>
                   {/* Cancelled */}
                   <button
                     type="button"
+                    aria-label="Report failed"
                     onClick={() => { setResultError(null); setSelectedAction("failed"); }}
                     className="flex min-h-14 flex-col items-start justify-center gap-0.5 rounded-xl border-2 border-rose-300 bg-white px-4 py-3 text-left transition hover:bg-rose-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2"
                   >
-                    <span className="text-sm font-semibold text-rose-700">Cancelled →</span>
+                    <span className="text-sm font-semibold text-rose-700">Report failed</span>
                     <span className="text-xs text-slate-500">Could not complete delivery</span>
                   </button>
                 </div>
@@ -480,6 +486,12 @@ export function ParcelDetailsDrawer({
                     <span>{statusSubmitting ? "Updating…" : getStatusLabel(nextStatuses[0])}</span>
                     <span aria-hidden="true">→</span>
                   </button>
+                  {canReportFailure && (
+                    <button type="button" disabled={statusSubmitting} className="mt-3 text-sm font-medium text-rose-700 underline"
+                      onClick={() => { setResultError(null); setSelectedAction("failed"); }}>
+                      Report failed
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -564,7 +576,7 @@ export function ParcelDetailsDrawer({
                         disabled={resultSubmitting || proofDeleting}
                         className="w-full rounded-xl bg-emerald-700 px-4 py-3 text-sm font-semibold text-white transition hover:bg-emerald-800 disabled:cursor-wait disabled:opacity-60"
                       >
-                        {uploadProgress !== null ? `Uploading ${uploadProgress}%…` : resultSubmitting ? "Confirming delivery…" : "Confirm Delivered"}
+                        {uploadProgress !== null ? `Uploading ${uploadProgress}%…` : resultSubmitting ? "Confirming delivery…" : "Confirm delivered"}
                       </button>
                     </div>
                   )}
@@ -573,7 +585,7 @@ export function ParcelDetailsDrawer({
                   {activeAction === "failed" && (
                     <div className="space-y-4 rounded-xl border border-rose-200 bg-white p-4">
                       <label className="block">
-                        <span className="mb-1.5 block text-sm font-medium text-slate-700">Reason for cancellation</span>
+                        <span className="mb-1.5 block text-sm font-medium text-slate-700">Reason for failed delivery</span>
                         <select
                           value={failureReason}
                           onChange={(event) => setFailureReason(event.target.value)}
@@ -594,7 +606,7 @@ export function ParcelDetailsDrawer({
                           onChange={(event) => setFailureNote(event.target.value)}
                           rows={3}
                           className="w-full resize-y rounded-lg border border-slate-300 px-3 py-2.5 text-sm outline-none placeholder:text-slate-400 focus:border-rose-500 focus:ring-2 focus:ring-rose-100"
-                          placeholder="Add any details about the failed delivery attempt."
+                          placeholder="Add details that help explain the delivery attempt."
                         />
                       </label>
                       <label className="flex items-start gap-2 text-sm leading-5 text-slate-600">
@@ -604,7 +616,7 @@ export function ParcelDetailsDrawer({
                           onChange={(event) => setFailureConfirmed(event.target.checked)}
                           className="mt-1 accent-rose-600"
                         />
-                        <span>I confirm this delivery could not be completed.</span>
+                        <span>I confirm this delivery attempt failed.</span>
                       </label>
                       <button
                         type="button"
@@ -612,7 +624,7 @@ export function ParcelDetailsDrawer({
                         disabled={!failureReason || !failureConfirmed || resultSubmitting}
                         className="w-full rounded-xl bg-rose-700 px-4 py-3 text-sm font-semibold text-white transition hover:bg-rose-800 disabled:cursor-not-allowed disabled:opacity-50"
                       >
-                        {resultSubmitting ? "Saving…" : "Confirm Cancellation"}
+                        {resultSubmitting ? "Saving…" : "Confirm failed delivery"}
                       </button>
                     </div>
                   )}

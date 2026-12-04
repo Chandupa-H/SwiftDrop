@@ -1,15 +1,13 @@
 import secrets
-import base64
-import json
 import httpx
 from typing import List, Optional
 from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, HTTPException, status, Query, Header
+from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, or_, func
+from sqlalchemy import select, func
 
 from app.core.config import settings
-from app.db.session import get_db, get_optional_db
+from app.db.session import get_db
 from app.modules.merchants.models import Merchant, ApprovalStatus
 from app.modules.parcels.models import Parcel, ParcelStatus, DeliveryMethod, CurrentLocationType
 from app.modules.merchants.schemas import (
@@ -41,15 +39,17 @@ from app.modules.merchants.schemas import (
     MerchantDashboardSummaryResponse,
 )
 from app.modules.merchants.repository import MerchantRepository
-from app.modules.merchants.service import MerchantService
+from app.modules.merchants.service import MerchantService, merchant_pickup_address
 from app.modules.merchants.security import (
     get_authenticated_merchant,
     generate_oauth_token,
-    MOCK_APPROVED_MERCHANT,
+    active_merchants,
 )
 from app.modules.auth.dependencies import get_authenticated_merchant_profile, get_verified_token_claims
+from app.modules.admin.auth import require_admin
 from app.modules.users.models import User
-from app.modules.webhooks.service import WebhookService
+from app.modules.webhooks import service as webhooks
+from app.modules.webhooks.routes import owned_merchant_id
 
 router = APIRouter(prefix="/merchants", tags=["Merchants"])
 
@@ -58,77 +58,9 @@ router = APIRouter(prefix="/merchants", tags=["Merchants"])
 # Dependency
 # ---------------------------------------------------------------------------
 
-def _extract_email_from_auth_header(authorization: Optional[str]) -> Optional[str]:
-    if not authorization or not authorization.startswith("Bearer "):
-        return None
-    token = authorization.replace("Bearer ", "", 1).strip()
-    try:
-        parts = token.split(".")
-        if len(parts) >= 2:
-            padding = "=" * (-len(parts[1]) % 4)
-            payload_json = json.loads(base64.urlsafe_b64decode(parts[1] + padding))
-            return payload_json.get("email")
-    except Exception:
-        pass
-    return None
+def get_merchant_service(session: AsyncSession = Depends(get_db)) -> MerchantService:
+    return MerchantService(MerchantRepository(session))
 
-
-def get_merchant_service(
-    session: Optional[AsyncSession] = Depends(get_optional_db),
-    authorization: Optional[str] = Header(None, alias="Authorization"),
-) -> MerchantService:
-    repo = MerchantRepository(session) if session else None
-    email = _extract_email_from_auth_header(authorization)
-    return MerchantService(repo, current_user_email=email)
-
-
-# In-memory deliveries store for merchant API orders (offline / persistent runtime)
-_MERCHANT_DELIVERIES: List[dict] = [
-    {
-        "tracking_number": "ND-LK-890214",
-        "sender_id": 1,
-        "recipient_name": "Kasun Fernando",
-        "recipient_phone": "+94 77 123 4567",
-        "delivery_address": "No. 45/2, Galle Road, Bambalapitiya",
-        "delivery_city": "Colombo 04",
-        "status": "delivered",
-        "weight_kg": 1.2,
-        "cod_amount": 4200.0,
-        "special_instructions": "Call before arrival, fragile ceramic items",
-        "created_at": "2026-11-04 09:15:00",
-    },
-    {
-        "tracking_number": "ND-LK-890215",
-        "sender_id": 1,
-        "recipient_name": "Dilani Jayawardena",
-        "recipient_phone": "+94 71 987 6543",
-        "delivery_address": "12 Peradeniya Road",
-        "delivery_city": "Kandy",
-        "status": "out_for_delivery",
-        "weight_kg": 2.5,
-        "cod_amount": 8500.0,
-        "special_instructions": "Leave at front desk if unavailable",
-        "created_at": "2026-11-05 08:00:00",
-    },
-    {
-        "tracking_number": "ND-LK-890216",
-        "sender_id": 1,
-        "recipient_name": "Mohan Rathnayake",
-        "recipient_phone": "+94 76 345 6789",
-        "delivery_address": "78 Matara Road",
-        "delivery_city": "Galle",
-        "status": "in_transit",
-        "weight_kg": 0.8,
-        "cod_amount": 0.0,
-        "special_instructions": "Handle with care",
-        "created_at": "2026-11-05 14:20:00",
-    },
-]
-
-
-# ---------------------------------------------------------------------------
-# Public — Registration
-# ---------------------------------------------------------------------------
 
 @router.post(
     "/register",
@@ -142,17 +74,17 @@ _MERCHANT_DELIVERIES: List[dict] = [
 )
 async def register_merchant(
     payload: MerchantRegisterRequest,
-    session: Optional[AsyncSession] = Depends(get_optional_db),
+    session: AsyncSession = Depends(get_db),
+    claims: dict = Depends(get_verified_token_claims),
 ) -> MerchantRegistrationResponse:
-    repo = MerchantRepository(session) if session else None
-    service = MerchantService(repo)
+    email = claims["email"].strip().lower()
+    if payload.email.strip().lower() != email:
+        raise HTTPException(403, "Register with the signed-in account email.")
+    payload = payload.model_copy(update={"email": email})
+    service = MerchantService(MerchantRepository(session))
     try:
         merchant = await service.register_merchant(payload, session)
-        if session:
-            try:
-                await session.commit()
-            except Exception:
-                pass
+        await session.commit()
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -347,7 +279,7 @@ async def change_my_merchant_password(
 )
 async def get_my_merchant_status(
     claims: dict = Depends(get_verified_token_claims),
-    session: Optional[AsyncSession] = Depends(get_optional_db),
+    session: AsyncSession = Depends(get_db),
 ) -> MerchantStatusResponse:
     email = claims.get("email", "").strip().lower()
     if not email:
@@ -356,20 +288,18 @@ async def get_my_merchant_status(
             detail="Unable to determine email from token.",
         )
 
-    repo = MerchantRepository(session) if session else None
-    service = MerchantService(repo)
-
-    merchant = await service.get_merchant_by_identifier(email)
+    merchant = await session.scalar(select(Merchant).join(User, Merchant.user_id == User.id)
+                                    .where(func.lower(User.email) == email))
     if not merchant:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="No merchant application found for the authenticated account.",
         )
     return MerchantStatusResponse(
-        merchant_id=merchant["id"],
-        business_name=merchant["business_name"],
-        approval_status=merchant["approval_status"],
-        rejection_reason=merchant.get("rejection_reason"),
+        merchant_id=merchant.id,
+        business_name=merchant.business_name,
+        approval_status=merchant.approval_status,
+        rejection_reason=merchant.rejection_reason,
     )
 
 
@@ -412,10 +342,10 @@ async def get_merchant_status(
     description="Returns KPIs, recent orders, API credentials, and webhook config in a single call.",
 )
 async def get_dashboard_summary(
-    merchant_id: str = "me",
+    owner: int = Depends(owned_merchant_id),
     service: MerchantService = Depends(get_merchant_service),
 ) -> MerchantDashboardSummaryResponse:
-    return await service.get_dashboard_summary(merchant_id)
+    return await service.get_dashboard_summary(str(owner))
 
 
 @router.get(
@@ -425,10 +355,10 @@ async def get_dashboard_summary(
     description="Calculates total shipments, in-transit, out for delivery, delivered, failed, COD, and success rate.",
 )
 async def get_merchant_kpis(
-    merchant_id: str = "me",
+    owner: int = Depends(owned_merchant_id),
     service: MerchantService = Depends(get_merchant_service),
 ) -> MerchantKpisResponse:
-    return await service.get_kpis(merchant_id)
+    return await service.get_kpis(str(owner))
 
 
 # ---------------------------------------------------------------------------
@@ -442,7 +372,7 @@ async def get_merchant_kpis(
     description="Returns filtered list of orders by status and search keyword.",
 )
 async def list_merchant_orders(
-    merchant_id: str = "me",
+    owner: int = Depends(owned_merchant_id),
     status: Optional[str] = Query(default=None, description="Status filter: all, created, in_transit, out_for_delivery, delivered, failed"),
     search: Optional[str] = Query(default=None, description="Search by tracking number, recipient name, city, or phone"),
     skip: int = Query(default=0, ge=0),
@@ -450,7 +380,7 @@ async def list_merchant_orders(
     service: MerchantService = Depends(get_merchant_service),
 ) -> List[MerchantOrderResponse]:
     return await service.get_orders(
-        merchant_id=merchant_id,
+        merchant_id=str(owner),
         status=status,
         search=search,
         skip=skip,
@@ -467,10 +397,11 @@ async def list_merchant_orders(
 )
 async def create_merchant_order(
     payload: MerchantOrderCreate,
-    merchant_id: str = "me",
+    merchant: Merchant = Depends(get_authenticated_merchant_profile),
+    owner: int = Depends(owned_merchant_id),
     service: MerchantService = Depends(get_merchant_service),
 ) -> MerchantOrderResponse:
-    return await service.create_order(merchant_id=merchant_id, payload=payload)
+    return await service.create_order(merchant_id=str(owner), payload=payload, merchant=merchant)
 
 
 @router.get(
@@ -479,11 +410,11 @@ async def create_merchant_order(
     summary="Get single order detail by ID or tracking number",
 )
 async def get_merchant_order(
-    merchant_id: str,
     order_id: str,
+    owner: int = Depends(owned_merchant_id),
     service: MerchantService = Depends(get_merchant_service),
 ) -> MerchantOrderResponse:
-    order = await service.get_order_by_id_or_tracking(order_id)
+    order = await service.get_order_by_id_or_tracking(order_id, owner)
     if not order:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -498,12 +429,12 @@ async def get_merchant_order(
     summary="Update shipment order status",
 )
 async def update_merchant_order_status(
-    merchant_id: str,
     order_id: str,
     payload: MerchantOrderStatusUpdate,
+    owner: int = Depends(owned_merchant_id),
     service: MerchantService = Depends(get_merchant_service),
 ) -> MerchantOrderResponse:
-    order = await service.update_order_status(order_id, payload)
+    order = await service.update_order_status(order_id, payload, owner)
     if not order:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -522,10 +453,10 @@ async def update_merchant_order_status(
     summary="Get merchant API keys and OAuth credentials",
 )
 async def get_merchant_credentials(
-    merchant_id: str = "me",
+    owner: int = Depends(owned_merchant_id),
     service: MerchantService = Depends(get_merchant_service),
 ) -> ApiCredentialsResponse:
-    return await service.get_credentials(merchant_id)
+    return await service.get_credentials(str(owner))
 
 
 @router.post(
@@ -535,10 +466,10 @@ async def get_merchant_credentials(
 )
 async def regenerate_api_key(
     payload: RegenerateKeyRequest,
-    merchant_id: str = "me",
+    owner: int = Depends(owned_merchant_id),
     service: MerchantService = Depends(get_merchant_service),
 ) -> ApiCredentialsResponse:
-    return await service.regenerate_key(merchant_id=merchant_id, key_type=payload.key_type)
+    return await service.regenerate_key(merchant_id=str(owner), key_type=payload.key_type)
 
 
 # ---------------------------------------------------------------------------
@@ -552,7 +483,7 @@ async def regenerate_api_key(
 )
 async def oauth_token_exchange(
     payload: OAuthTokenRequest,
-    session: Optional[AsyncSession] = Depends(get_optional_db),
+    session: AsyncSession = Depends(get_db),
 ) -> OAuthTokenResponse:
     """Exchange Client ID and Client Secret for a scoped Bearer access token."""
     if payload.grant_type != "client_credentials":
@@ -563,27 +494,18 @@ async def oauth_token_exchange(
 
     merchant_id: Optional[int] = None
 
-    if session:
-        stmt = select(Merchant).where(
-            (Merchant.client_id == payload.client_id) & (Merchant.client_secret == payload.client_secret)
-        )
-        res = await session.execute(stmt)
-        merchant = res.scalar_one_or_none()
-        if merchant:
-            if merchant.approval_status != ApprovalStatus.APPROVED:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Merchant account is not approved. Cannot issue access token.",
-                )
-            merchant_id = merchant.id
-
-    # Demo fallback check
-    if not merchant_id:
-        if (
-            payload.client_id == MOCK_APPROVED_MERCHANT["client_id"]
-            and payload.client_secret == MOCK_APPROVED_MERCHANT["client_secret"]
-        ):
-            merchant_id = MOCK_APPROVED_MERCHANT["id"]
+    stmt = active_merchants().where(
+        (Merchant.client_id == payload.client_id) & (Merchant.client_secret == payload.client_secret)
+    )
+    res = await session.execute(stmt)
+    merchant = res.scalar_one_or_none()
+    if merchant:
+        if merchant.approval_status != ApprovalStatus.APPROVED:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Merchant account is not approved. Cannot issue access token.",
+            )
+        merchant_id = merchant.id
 
     if not merchant_id:
         raise HTTPException(
@@ -607,7 +529,7 @@ async def oauth_token_exchange(
 )
 async def verify_merchant_api_key(
     payload: VerifyKeyRequest,
-    session: Optional[AsyncSession] = Depends(get_optional_db),
+    session: AsyncSession = Depends(get_db),
 ) -> VerifyKeyResponse:
     """Test verification tool used in merchant dashboards and API debuggers."""
     key = payload.api_key.strip()
@@ -619,32 +541,20 @@ async def verify_merchant_api_key(
 
     mode = "test" if key.startswith("nd_test_") else "live"
 
-    if session:
-        stmt = select(Merchant).where((Merchant.api_key == key) | (Merchant.test_api_key == key))
-        res = await session.execute(stmt)
-        merchant = res.scalar_one_or_none()
-        if merchant:
-            is_approved = (merchant.approval_status == ApprovalStatus.APPROVED)
-            return VerifyKeyResponse(
-                valid=is_approved,
-                merchant_id=merchant.id,
-                business_name=merchant.business_name,
-                approval_status=merchant.approval_status.value,
-                key_mode=mode,
-                message="Key verified successfully. Authorized for parcel delivery creation."
-                if is_approved
-                else f"Merchant status is '{merchant.approval_status}'. Access restricted.",
-            )
-
-    # Demo fallback
-    if key in [MOCK_APPROVED_MERCHANT["api_key"], MOCK_APPROVED_MERCHANT["test_api_key"]] or key.startswith("nd_live_") or key.startswith("nd_test_"):
+    stmt = active_merchants().where((Merchant.api_key == key) | (Merchant.test_api_key == key))
+    res = await session.execute(stmt)
+    merchant = res.scalar_one_or_none()
+    if merchant:
+        is_approved = (merchant.approval_status == ApprovalStatus.APPROVED)
         return VerifyKeyResponse(
-            valid=True,
-            merchant_id=MOCK_APPROVED_MERCHANT["id"],
-            business_name=MOCK_APPROVED_MERCHANT["business_name"],
-            approval_status=ApprovalStatus.APPROVED.value,
+            valid=is_approved,
+            merchant_id=merchant.id,
+            business_name=merchant.business_name,
+            approval_status=merchant.approval_status.value,
             key_mode=mode,
-            message="Key verified successfully (Approved Demo Merchant). Authorized for delivery creation.",
+            message="Key verified successfully. Authorized for parcel delivery creation."
+            if is_approved
+            else f"Merchant status is '{merchant.approval_status}'. Access restricted.",
         )
 
     return VerifyKeyResponse(
@@ -671,37 +581,33 @@ async def verify_merchant_api_key(
 async def create_delivery_via_api(
     payload: MerchantDeliveryCreate,
     merchant: Merchant = Depends(get_authenticated_merchant),
-    session: Optional[AsyncSession] = Depends(get_optional_db),
+    session: AsyncSession = Depends(get_db),
 ) -> MerchantDeliveryResponse:
     """Create delivery programmatically, tied to authenticated merchant."""
     tracking_number = f"ND-LK-{secrets.randbelow(900000) + 100000}"
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-    if session:
-        try:
-            db_parcel = Parcel(
-                tracking_number=tracking_number,
-                sender_id=merchant.user_id or merchant.id,
-                merchant_id=merchant.id,
-                recipient_name=payload.recipient_name.strip(),
-                recipient_phone=payload.recipient_phone.strip(),
-                delivery_address=payload.delivery_address.strip(),
-                delivery_city=payload.delivery_city.strip(),
-                pickup_address=merchant.business_address,
-                weight_kg=float(payload.weight_kg),
-                dimensions=payload.dimensions or "20x15x10 cm",
-                status=ParcelStatus.PENDING,
-                cod_amount=float(payload.cod_amount),
-                is_prepaid=payload.cod_amount <= 0.0,
-                special_instructions=payload.special_instructions,
-                delivery_method=DeliveryMethod.DIRECT,
-                current_location_type=CurrentLocationType.SENDER,
-            )
-            session.add(db_parcel)
-            await session.commit()
-            await session.refresh(db_parcel)
-        except Exception as exc:
-            pass
+    db_parcel = Parcel(
+        tracking_number=tracking_number,
+        sender_id=merchant.user_id or merchant.id,
+        merchant_id=merchant.id,
+        recipient_name=payload.recipient_name.strip(),
+        recipient_phone=payload.recipient_phone.strip(),
+        delivery_address=payload.delivery_address.strip(),
+        delivery_city=payload.delivery_city.strip(),
+        pickup_address=merchant_pickup_address(merchant),
+        weight_kg=float(payload.weight_kg),
+        dimensions=payload.dimensions or "20x15x10 cm",
+        status=ParcelStatus.PENDING,
+        cod_amount=float(payload.cod_amount),
+        is_prepaid=payload.cod_amount <= 0.0,
+        special_instructions=payload.special_instructions,
+        delivery_method=DeliveryMethod.DIRECT,
+        current_location_type=CurrentLocationType.SENDER,
+    )
+    session.add(db_parcel)
+    await webhooks.queue_event(session, db_parcel, "order.created")
+    await session.commit()
 
     delivery_record = {
         "tracking_number": tracking_number,
@@ -716,18 +622,6 @@ async def create_delivery_via_api(
         "special_instructions": payload.special_instructions,
         "created_at": now_str,
     }
-    _MERCHANT_DELIVERIES.insert(0, delivery_record)
-
-    # Part 5: Automatically trigger the 'order.created' webhook
-    webhook_svc = WebhookService()
-    await webhook_svc.trigger_parcel_status_webhook(
-        tracking_number=tracking_number,
-        status="created",
-        merchant_id=merchant.id,
-        location=payload.delivery_city,
-        note=payload.special_instructions,
-    )
-
     return MerchantDeliveryResponse(**delivery_record)
 
 
@@ -738,40 +632,28 @@ async def create_delivery_via_api(
 )
 async def list_merchant_deliveries(
     merchant: Merchant = Depends(get_authenticated_merchant),
-    session: Optional[AsyncSession] = Depends(get_optional_db),
+    session: AsyncSession = Depends(get_db),
 ) -> List[MerchantDeliveryResponse]:
     """Return all parcels created by the authenticated merchant."""
-    if session:
-        try:
-            stmt = select(Parcel).where(
-                or_(
-                    Parcel.merchant_id == merchant.id,
-                    Parcel.sender_id == (merchant.user_id or merchant.id),
-                )
-            ).order_by(Parcel.created_at.desc())
-            res = await session.execute(stmt)
-            db_parcels = res.scalars().all()
-            if db_parcels:
-                return [
-                    MerchantDeliveryResponse(
-                        tracking_number=p.tracking_number,
-                        status="created" if p.status == ParcelStatus.PENDING else (p.status.value if hasattr(p.status, "value") else str(p.status)),
-                        recipient_name=p.recipient_name,
-                        recipient_phone=p.recipient_phone,
-                        delivery_address=p.delivery_address,
-                        delivery_city=p.delivery_city,
-                        weight_kg=float(p.weight_kg),
-                        cod_amount=float(getattr(p, "cod_amount", 0.0) or 0.0),
-                        special_instructions=p.special_instructions,
-                        created_at=p.created_at.strftime("%Y-%m-%d %H:%M:%S") if hasattr(p, "created_at") and p.created_at else datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                    )
-                    for p in db_parcels
-                ]
-        except Exception:
-            pass
+    parcels = await session.scalars(select(Parcel).where(
+        Parcel.merchant_id == merchant.id
+    ).order_by(Parcel.created_at.desc()))
+    return [_delivery_response(parcel) for parcel in parcels]
 
-    records = [d for d in _MERCHANT_DELIVERIES if d["sender_id"] == merchant.id]
-    return [MerchantDeliveryResponse(**d) for d in records]
+
+def _delivery_response(parcel: Parcel) -> MerchantDeliveryResponse:
+    return MerchantDeliveryResponse(
+        tracking_number=parcel.tracking_number,
+        status="created" if parcel.status == ParcelStatus.PENDING else parcel.status.value,
+        recipient_name=parcel.recipient_name,
+        recipient_phone=parcel.recipient_phone,
+        delivery_address=parcel.delivery_address,
+        delivery_city=parcel.delivery_city,
+        weight_kg=parcel.weight_kg,
+        cod_amount=parcel.cod_amount or 0,
+        special_instructions=parcel.special_instructions,
+        created_at=parcel.created_at.strftime("%Y-%m-%d %H:%M:%S"),
+    )
 
 
 @router.get(
@@ -782,46 +664,16 @@ async def list_merchant_deliveries(
 async def get_merchant_delivery(
     tracking_number: str,
     merchant: Merchant = Depends(get_authenticated_merchant),
-    session: Optional[AsyncSession] = Depends(get_optional_db),
+    session: AsyncSession = Depends(get_db),
 ) -> MerchantDeliveryResponse:
     """Retrieve delivery detail and status for authenticated merchant."""
-    if session:
-        try:
-            stmt = select(Parcel).where(
-                func.lower(Parcel.tracking_number) == tracking_number.strip().lower(),
-                or_(
-                    Parcel.merchant_id == merchant.id,
-                    Parcel.sender_id == (merchant.user_id or merchant.id),
-                )
-            )
-            res = await session.execute(stmt)
-            p = res.scalars().first()
-            if p:
-                return MerchantDeliveryResponse(
-                    tracking_number=p.tracking_number,
-                    status="created" if p.status == ParcelStatus.PENDING else (p.status.value if hasattr(p.status, "value") else str(p.status)),
-                    recipient_name=p.recipient_name,
-                    recipient_phone=p.recipient_phone,
-                    delivery_address=p.delivery_address,
-                    delivery_city=p.delivery_city,
-                    weight_kg=float(p.weight_kg),
-                    cod_amount=float(getattr(p, "cod_amount", 0.0) or 0.0),
-                    special_instructions=p.special_instructions,
-                    created_at=p.created_at.strftime("%Y-%m-%d %H:%M:%S") if hasattr(p, "created_at") and p.created_at else datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                )
-        except Exception:
-            pass
-
-    match = next(
-        (d for d in _MERCHANT_DELIVERIES if d["tracking_number"] == tracking_number and d["sender_id"] == merchant.id),
-        None,
-    )
-    if not match:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Delivery shipment with tracking number {tracking_number} not found for this merchant.",
-        )
-    return MerchantDeliveryResponse(**match)
+    parcel = await session.scalar(select(Parcel).where(
+        Parcel.merchant_id == merchant.id,
+        func.lower(Parcel.tracking_number) == tracking_number.strip().lower(),
+    ))
+    if parcel is None:
+        raise HTTPException(404, "Delivery shipment not found for this merchant.")
+    return _delivery_response(parcel)
 
 
 # ---------------------------------------------------------------------------
@@ -834,10 +686,10 @@ async def get_merchant_delivery(
     summary="Get merchant webhook configuration",
 )
 async def get_webhook_config(
-    merchant_id: str = "me",
-    service: MerchantService = Depends(get_merchant_service),
+    owner: int = Depends(owned_merchant_id),
+    session: AsyncSession = Depends(get_db),
 ) -> WebhookConfigResponse:
-    return await service.get_webhook_config(merchant_id)
+    return webhooks.config_view(await webhooks.get_config(session, owner))
 
 
 @router.put(
@@ -847,10 +699,11 @@ async def get_webhook_config(
 )
 async def update_webhook_config(
     payload: WebhookConfigUpdate,
-    merchant_id: str = "me",
-    service: MerchantService = Depends(get_merchant_service),
+    owner: int = Depends(owned_merchant_id),
+    session: AsyncSession = Depends(get_db),
 ) -> WebhookConfigResponse:
-    return await service.update_webhook_config(merchant_id=merchant_id, payload=payload)
+    config = await webhooks.save_config(session, owner, payload.model_dump(exclude_unset=True))
+    return webhooks.config_view(config)
 
 
 @router.post(
@@ -861,14 +714,11 @@ async def update_webhook_config(
 )
 async def test_webhook(
     payload: WebhookTestRequest = WebhookTestRequest(),
-    merchant_id: str = "me",
-    service: MerchantService = Depends(get_merchant_service),
+    owner: int = Depends(owned_merchant_id),
+    session: AsyncSession = Depends(get_db),
 ) -> WebhookTestResponse:
-    return await service.send_test_webhook(
-        merchant_id=merchant_id,
-        event_type=payload.event_type,
-        tracking_number=payload.tracking_number,
-    )
+    row = await webhooks.test_delivery(session, owner, payload.event_type, payload.tracking_number)
+    return {"log": webhooks.log_view(row), "message": row.status_text}
 
 
 @router.get(
@@ -877,11 +727,11 @@ async def test_webhook(
     summary="Get merchant webhook delivery logs",
 )
 async def get_webhook_logs(
-    merchant_id: str = "me",
+    owner: int = Depends(owned_merchant_id),
     limit: int = Query(default=50, ge=1, le=100),
-    service: MerchantService = Depends(get_merchant_service),
+    session: AsyncSession = Depends(get_db),
 ) -> List[WebhookDeliveryLogResponse]:
-    return await service.get_webhook_logs(merchant_id=merchant_id, limit=limit)
+    return await webhooks.recent_logs(session, owner, limit)
 
 
 # ---------------------------------------------------------------------------
@@ -891,6 +741,7 @@ async def get_webhook_logs(
 @router.get(
     "",
     response_model=List[MerchantResponse],
+    dependencies=[Depends(require_admin)],
     summary="List all merchants (admin)",
 )
 async def list_merchants(
@@ -925,6 +776,7 @@ async def list_merchants(
 @router.get(
     "/pending",
     response_model=List[MerchantResponse],
+    dependencies=[Depends(require_admin)],
     summary="List pending merchant applications (admin)",
 )
 async def list_pending_merchants(
@@ -959,6 +811,7 @@ async def list_pending_merchants(
 @router.get(
     "/{merchant_id}/detail",
     response_model=MerchantResponse,
+    dependencies=[Depends(require_admin)],
     summary="Get merchant profile by ID (admin)",
 )
 async def get_merchant(
@@ -977,12 +830,13 @@ async def get_merchant(
 @router.patch(
     "/{merchant_id}/approval",
     response_model=MerchantResponse,
+    dependencies=[Depends(require_admin)],
     summary="Approve or reject a merchant application (admin)",
 )
 async def update_merchant_approval(
     merchant_id: int,
     payload: MerchantApprovalUpdate,
-    session: Optional[AsyncSession] = Depends(get_optional_db),
+    session: AsyncSession = Depends(get_db),
 ) -> MerchantResponse:
     repo = MerchantRepository(session) if session else None
     service = MerchantService(repo)
@@ -993,11 +847,7 @@ async def update_merchant_approval(
             rejection_reason=payload.rejection_reason,
             session=session,
         )
-        if session:
-            try:
-                await session.commit()
-            except Exception:
-                pass
+        await session.commit()
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

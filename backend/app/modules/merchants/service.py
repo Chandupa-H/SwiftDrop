@@ -1,3 +1,5 @@
+from fastapi import HTTPException
+
 import hashlib
 import hmac
 import secrets
@@ -28,8 +30,16 @@ from app.modules.merchants.schemas import (
 from app.modules.merchants.repository import MerchantRepository
 from app.modules.users.models import User, UserRole
 from app.modules.users.repository import UserRepository
+from app.modules.webhooks import service as webhooks
 
 logger = logging.getLogger(__name__)
+
+
+def merchant_pickup_address(merchant: Merchant) -> str:
+    address = (merchant.business_address or "").strip()
+    if not address:
+        raise HTTPException(422, "Add a Business Address to your merchant profile before booking a pickup.")
+    return address
 
 
 # ---------------------------------------------------------------------------
@@ -64,23 +74,6 @@ _MOCK_MERCHANTS: Dict[int, Dict[str, Any]] = {
 }
 
 _MOCK_ORDERS: List[Dict[str, Any]] = []
-
-_MOCK_WEBHOOK_CONFIG: Dict[str, Any] = {
-    "target_url": "https://example.com/api/webhooks",
-    "secret_key": "whsec_live_default_key_98f42d1e07b8",
-    "is_active": True,
-    "subscribed_events": [
-        "order.created",
-        "order.picked_up",
-        "order.in_transit",
-        "order.out_for_delivery",
-        "order.delivered",
-        "order.failed",
-    ],
-}
-
-_MOCK_WEBHOOK_LOGS: List[Dict[str, Any]] = []
-
 
 class MerchantService:
     def __init__(
@@ -142,12 +135,7 @@ class MerchantService:
 
     async def get_merchant(self, merchant_id: int) -> Optional[Merchant]:
         if self.repository:
-            try:
-                db_m = await self.repository.get_by_id(merchant_id)
-                if db_m:
-                    return db_m
-            except Exception as exc:
-                logger.warning("DB query failed, checking in-memory store: %s", exc)
+            return await self.repository.get_by_id(merchant_id)
 
         # Fallback to in-memory store
         mock = _MOCK_MERCHANTS.get(merchant_id)
@@ -173,89 +161,23 @@ class MerchantService:
         if not identifier:
             return None
 
-        # Check by email
+        if self.repository:
+            if identifier == "me":
+                identifier = self.current_user_email or ""
+            if "@" in identifier:
+                record = await self.repository.session.scalar(
+                    select(Merchant).join(User, Merchant.user_id == User.id)
+                    .where(func.lower(User.email) == identifier.strip().lower())
+                )
+            else:
+                merchant_id = self._resolve_merchant_id(identifier)
+                record = await self.repository.get_by_id(merchant_id) if merchant_id else None
+            return self._format_merchant_dict(record) if record else None
+
         if "@" in identifier:
-            ident_lower = identifier.lower().strip()
-            for m in _MOCK_MERCHANTS.values():
-                if m.get("email", "").lower() == ident_lower:
-                    return m
-            if self.repository:
-                try:
-                    user_repo = UserRepository(self.repository.session)
-                    user = await user_repo.get_by_email(ident_lower)
-                    if user:
-                        db_m = await self.repository.get_by_user_id(user.id)
-                        if db_m:
-                            return self._format_merchant_dict(db_m)
-                except Exception:
-                    pass
-                # Fallback: direct JOIN on merchants → users by email (handles
-                # case where the backend users row exists but is_active=False
-                # or was stored with a slightly different casing)
-                try:
-                    stmt = (
-                        select(Merchant)
-                        .join(User, Merchant.user_id == User.id)
-                        .where(func.lower(User.email) == ident_lower)
-                    )
-                    res = await self.repository.session.execute(stmt)
-                    db_m = res.scalars().first()
-                    if db_m:
-                        return self._format_merchant_dict(db_m)
-                except Exception:
-                    pass
-            return None
-
-        # Check by code
-        ident_upper = identifier.upper().strip()
-        for m in _MOCK_MERCHANTS.values():
-            if m.get("merchant_code") == ident_upper:
-                return m
-
-        numeric_id = self._resolve_merchant_id(identifier)
-
-        # Check DB first — the mock store may have stale / fake IDs
-        if self.repository and numeric_id:
-            try:
-                db_m = await self.repository.get_by_id(numeric_id)
-                if db_m:
-                    return self._format_merchant_dict(db_m)
-            except Exception:
-                pass
-
-        # For "me", resolve by authenticated user's email first
-        if identifier == "me":
-            if self.current_user_email and self.repository:
-                try:
-                    user_repo = UserRepository(self.repository.session)
-                    user = await user_repo.get_by_email(self.current_user_email.strip().lower())
-                    if user:
-                        db_m = await self.repository.get_by_user_id(user.id)
-                        if db_m:
-                            return self._format_merchant_dict(db_m)
-                except Exception:
-                    pass
-
-            # Fallback if no email token available: try to find latest merchant in DB
-            if self.repository:
-                try:
-                    from sqlalchemy import select as _sel
-                    stmt = _sel(Merchant).order_by(Merchant.id.desc()).limit(1)
-                    res = await self.repository.session.execute(stmt)
-                    db_m = res.scalars().first()
-                    if db_m:
-                        return self._format_merchant_dict(db_m)
-                except Exception:
-                    pass
-
-        # Fallback to in-memory mock store
-        if numeric_id and numeric_id in _MOCK_MERCHANTS:
-            return _MOCK_MERCHANTS[numeric_id]
-
-        if identifier == "me" and _MOCK_MERCHANTS:
-            return list(_MOCK_MERCHANTS.values())[-1]
-
-        return None
+            return next((m for m in _MOCK_MERCHANTS.values()
+                         if m.get("email", "").lower() == identifier.strip().lower()), None)
+        return _MOCK_MERCHANTS.get(self._resolve_merchant_id(identifier))
 
     async def register_merchant(
         self,
@@ -283,10 +205,10 @@ class MerchantService:
         # If DB session is provided, attempt to persist to DB
         if session and self.repository:
             try:
-                user_repo = UserRepository(session)
-                existing_user = await user_repo.get_by_email(payload.email)
-                if existing_user:
-                    raise ValueError(f"An account with email '{payload.email}' already exists.")
+                existing_user = await session.scalar(select(User).where(
+                    func.lower(User.email) == payload.email.lower()).with_for_update())
+                if existing_user and (existing_user.role != UserRole.UNASSIGNED or not existing_user.is_active):
+                    raise ValueError("This account already has a role or is suspended.")
 
                 existing_reg = await self.repository.get_by_registration_number(payload.registration_number)
                 if existing_reg:
@@ -304,7 +226,14 @@ class MerchantService:
                     role=UserRole.MERCHANT,
                     is_active=False,
                 )
-                session.add(user)
+                if existing_user:
+                    user = existing_user
+                    user.full_name = payload.full_name
+                    user.contact_phone = payload.direct_phone or payload.contact_phone
+                    user.role = UserRole.MERCHANT
+                    user.is_active = False
+                else:
+                    session.add(user)
                 await session.flush()
 
                 db_merchant = Merchant(
@@ -320,12 +249,10 @@ class MerchantService:
                 session.add(db_merchant)
                 await session.flush()
                 await session.refresh(db_merchant)
-                new_id = db_merchant.id
-                merchant_code = f"MER-{new_id:06d}"
-            except ValueError:
+                return self._format_merchant_dict(db_merchant)
+            except Exception:
+                await session.rollback()
                 raise
-            except Exception as exc:
-                logger.warning("DB registration write skipped, persisting in memory: %s", exc)
 
         # Record in memory store
         record = {
@@ -357,26 +284,27 @@ class MerchantService:
 
     async def list_merchants(self, skip: int = 0, limit: int = 100) -> List[Any]:
         if self.repository:
-            try:
-                db_list = await self.repository.list_all(skip=skip, limit=limit)
-                if db_list:
-                    return db_list
-            except Exception:
-                pass
+            return await self.repository.list_all(skip=skip, limit=limit)
         return list(_MOCK_MERCHANTS.values())[skip : skip + limit]
 
     async def get_pending_merchants(self, skip: int = 0, limit: int = 100) -> List[Any]:
         if self.repository:
-            try:
-                db_list = await self.repository.get_by_approval_status(ApprovalStatus.PENDING, skip=skip, limit=limit)
-                if db_list:
-                    return db_list
-            except Exception:
-                pass
+            return await self.repository.get_by_approval_status(ApprovalStatus.PENDING, skip=skip, limit=limit)
         return [
             m for m in _MOCK_MERCHANTS.values()
             if m.get("approval_status") == ApprovalStatus.PENDING
         ][skip : skip + limit]
+
+    @staticmethod
+    def _ensure_credentials(merchant: Merchant) -> None:
+        if not merchant.api_key:
+            merchant.api_key = f"nd_live_{secrets.token_hex(20)}"
+        if not merchant.test_api_key:
+            merchant.test_api_key = f"nd_test_{secrets.token_hex(20)}"
+        if not merchant.client_id:
+            merchant.client_id = f"nexdrop_app_{merchant.id}"
+        if not merchant.client_secret:
+            merchant.client_secret = secrets.token_urlsafe(32)
 
     async def approve_merchant(
         self,
@@ -385,6 +313,19 @@ class MerchantService:
         rejection_reason: Optional[str] = None,
         session: Optional[AsyncSession] = None,
     ) -> Any:
+        if session and self.repository:
+            merchant = await session.scalar(select(Merchant).where(
+                Merchant.id == merchant_id
+            ).with_for_update())
+            if merchant is None:
+                raise ValueError("Merchant application was not found.")
+            if status == ApprovalStatus.APPROVED:
+                user = await UserRepository(session).get_by_id(merchant.user_id)
+                if user:
+                    user.is_active = True
+                self._ensure_credentials(merchant)
+            return await self.repository.update_approval(merchant, status, rejection_reason)
+
         # Update in-memory record
         if merchant_id in _MOCK_MERCHANTS:
             _MOCK_MERCHANTS[merchant_id]["approval_status"] = status
@@ -392,23 +333,6 @@ class MerchantService:
                 _MOCK_MERCHANTS[merchant_id]["rejection_reason"] = rejection_reason
             if status == ApprovalStatus.APPROVED and not _MOCK_MERCHANTS[merchant_id].get("live_key"):
                 _MOCK_MERCHANTS[merchant_id]["live_key"] = f"nd_live_{secrets.token_hex(16)}"
-
-        # If DB session is provided, also update DB
-        if session and self.repository:
-            try:
-                db_m = await self.repository.get_by_id(merchant_id)
-                if db_m:
-                    if status == ApprovalStatus.APPROVED:
-                        user_repo = UserRepository(session)
-                        user = await user_repo.get_by_id(db_m.user_id)
-                        if user:
-                            user.is_active = True
-                            session.add(user)
-                        if not db_m.api_key:
-                            db_m.api_key = f"nd_live_{secrets.token_hex(16)}"
-                    return await self.repository.update_approval(db_m, status, rejection_reason)
-            except Exception as exc:
-                logger.warning("DB approval update skipped: %s", exc)
 
         return await self.get_merchant(merchant_id)
 
@@ -430,6 +354,7 @@ class MerchantService:
             trackingNumber=p.tracking_number,
             recipientName=p.recipient_name,
             recipientPhone=p.recipient_phone,
+            pickupAddress=p.pickup_address,
             deliveryAddress=p.delivery_address,
             deliveryCity=p.delivery_city,
             status=order_status,
@@ -458,48 +383,36 @@ class MerchantService:
         Queries PostgreSQL parcels table first when DB session is active,
         falling back to in-memory mock store.
         """
-        merchant_record = await self.get_merchant_by_identifier(merchant_id)
-        numeric_id = (
-            merchant_record.get("id")
-            if merchant_record
-            else self._resolve_merchant_id(merchant_id)
-        )
-
+        numeric_id = self._resolve_merchant_id(merchant_id)
+        if numeric_id is None:
+            return []
         if self.repository and self.repository.session:
-            try:
-                stmt = select(Parcel)
-                if numeric_id is not None:
-                    stmt = stmt.where(Parcel.merchant_id == numeric_id)
-                elif merchant_record and merchant_record.get("id"):
-                    stmt = stmt.where(Parcel.merchant_id == merchant_record["id"])
+            stmt = select(Parcel).where(Parcel.merchant_id == numeric_id)
 
-                if status and status.lower() != "all":
-                    st = status.lower()
-                    if st == "created":
-                        stmt = stmt.where(Parcel.status == ParcelStatus.PENDING)
-                    else:
-                        stmt = stmt.where(func.lower(cast(Parcel.status, String)) == st)
+            if status and status.lower() != "all":
+                st = status.lower()
+                if st == "created":
+                    stmt = stmt.where(Parcel.status == ParcelStatus.PENDING)
+                else:
+                    stmt = stmt.where(func.lower(cast(Parcel.status, String)) == st)
 
-                if search and search.strip():
-                    term = f"%{search.strip().lower()}%"
-                    stmt = stmt.where(
-                        or_(
-                            func.lower(Parcel.tracking_number).like(term),
-                            func.lower(Parcel.recipient_name).like(term),
-                            func.lower(Parcel.delivery_city).like(term),
-                            func.lower(Parcel.recipient_phone).like(term),
-                            func.lower(Parcel.delivery_address).like(term),
-                        )
+            if search and search.strip():
+                term = f"%{search.strip().lower()}%"
+                stmt = stmt.where(
+                    or_(
+                        func.lower(Parcel.tracking_number).like(term),
+                        func.lower(Parcel.recipient_name).like(term),
+                        func.lower(Parcel.delivery_city).like(term),
+                        func.lower(Parcel.recipient_phone).like(term),
+                        func.lower(Parcel.delivery_address).like(term),
                     )
+                )
 
-                stmt = stmt.order_by(Parcel.created_at.desc()).offset(skip).limit(limit)
-                res = await self.repository.session.execute(stmt)
-                db_parcels = res.scalars().all()
-                # Return isolated DB parcels for this merchant (even if empty [])
-                return [self._parcel_to_order_response(p) for p in db_parcels]
-            except Exception as exc:
-                logger.warning("DB get_orders query failed, falling back to mock: %s", exc)
-
+            stmt = stmt.order_by(Parcel.created_at.desc()).offset(skip).limit(limit)
+            res = await self.repository.session.execute(stmt)
+            db_parcels = res.scalars().all()
+            # Return isolated DB parcels for this merchant (even if empty [])
+            return [self._parcel_to_order_response(p) for p in db_parcels]
         # Fallback to in-memory mock store only when DB is offline
         orders = [
             o for o in _MOCK_ORDERS
@@ -528,24 +441,23 @@ class MerchantService:
     async def get_order_by_id_or_tracking(
         self,
         order_id_or_tracking: str,
+        owner: int,
     ) -> Optional[MerchantOrderResponse]:
         """Get single order by internal order ID or tracking number."""
         q = order_id_or_tracking.strip()
         if self.repository and self.repository.session:
-            try:
-                conds = [func.lower(Parcel.tracking_number) == q.lower()]
-                if q.isdigit():
-                    conds.append(Parcel.id == int(q))
-                stmt = select(Parcel).where(or_(*conds))
-                res = await self.repository.session.execute(stmt)
-                db_p = res.scalars().first()
-                if db_p:
-                    return self._parcel_to_order_response(db_p)
-            except Exception as exc:
-                logger.warning("DB get_order_by_id_or_tracking failed: %s", exc)
+            conds = [func.lower(Parcel.tracking_number) == q.lower()]
+            if q.isdigit():
+                conds.append(Parcel.id == int(q))
+            parcel = await self.repository.session.scalar(
+                select(Parcel).where(Parcel.merchant_id == owner, or_(*conds))
+            )
+            return self._parcel_to_order_response(parcel) if parcel else None
 
         q_lower = q.lower()
         for o in _MOCK_ORDERS:
+            if o.get("merchant_id") != owner:
+                continue
             if o["id"].lower() == q_lower or o["tracking_number"].lower() == q_lower:
                 return MerchantOrderResponse(**o)
         return None
@@ -554,6 +466,7 @@ class MerchantService:
         self,
         merchant_id: str,
         payload: MerchantOrderCreate,
+        merchant: Optional[Merchant] = None,
     ) -> MerchantOrderResponse:
         """
         Create a new delivery order.
@@ -565,25 +478,20 @@ class MerchantService:
         order_id = f"ord-{int(datetime.now().timestamp() * 1000)}"
         now_iso = datetime.now(timezone.utc).isoformat()
 
-        # Lookup merchant details for sender_id and pickup_address
-        merchant_record = await self.get_merchant_by_identifier(merchant_id)
-        # Prefer the DB-resolved merchant record ID over mock resolution
-        numeric_merchant_id = (
-            merchant_record.get("id")
-            if merchant_record
-            else self._resolve_merchant_id(merchant_id)
-        )
-
-        sender_id = (
-            (merchant_record.get("user_id") or numeric_merchant_id or 1)
-            if merchant_record
-            else (numeric_merchant_id or 1)
-        )
-        pickup_address = (
-            merchant_record.get("business_address")
-            if merchant_record
-            else "Colombo, Sri Lanka"
-        )
+        if merchant is not None and self.repository is None:
+            raise HTTPException(503, "A database connection is required to create a delivery.")
+        if merchant is None and self.repository:
+            merchant = await self.repository.get_by_id(int(merchant_id))
+            if merchant is None:
+                raise HTTPException(404, "Merchant profile was not found.")
+        if merchant is not None:
+            numeric_merchant_id = merchant.id
+            sender_id = merchant.user_id
+            pickup_address = merchant_pickup_address(merchant)
+        else:
+            # In-memory demo orders are never dispatched to couriers.
+            numeric_merchant_id = self._resolve_merchant_id(merchant_id)
+            pickup_address = None
 
         # Persist to PostgreSQL parcels table
         if self.repository and self.repository.session:
@@ -607,20 +515,19 @@ class MerchantService:
                     current_location_type=CurrentLocationType.SENDER,
                 )
                 self.repository.session.add(db_parcel)
+                await webhooks.queue_event(self.repository.session, db_parcel, "order.created")
                 await self.repository.session.commit()
                 await self.repository.session.refresh(db_parcel)
                 order_id = str(db_parcel.id)
                 logger.info("Parcel %s persisted to DB with id=%s, merchant_id=%s", tracking_number, db_parcel.id, numeric_merchant_id)
-            except Exception as exc:
-                logger.warning("DB parcel creation failed, persisting in memory: %s", exc)
-                try:
-                    await self.repository.session.rollback()
-                except Exception:
-                    pass
+            except Exception:
+                await self.repository.session.rollback()
+                raise
 
         order_dict: Dict[str, Any] = {
             "id": order_id,
             "merchant_id": numeric_merchant_id,
+            "pickup_address": pickup_address,
             "tracking_number": tracking_number,
             "recipient_name": payload.recipient_name.strip(),
             "recipient_phone": payload.recipient_phone.strip(),
@@ -639,22 +546,8 @@ class MerchantService:
             "courier_phone": None,
         }
 
-        # Prepend to in-memory orders
-        _MOCK_ORDERS.insert(0, order_dict)
-
-        # Trigger order.created webhook event
-        if "order.created" in _MOCK_WEBHOOK_CONFIG.get("subscribed_events", []):
-            log_id = f"wh-log-{random.randint(100, 999)}"
-            _MOCK_WEBHOOK_LOGS.insert(0, {
-                "id": log_id,
-                "event": "order.created",
-                "tracking_number": tracking_number,
-                "status": 200,
-                "status_text": "OK",
-                "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                "duration_ms": random.randint(40, 80),
-                "payload_summary": f'{{"event":"order.created","tracking_number":"{tracking_number}","cod_amount":{order_dict["cod_amount"]}}}',
-            })
+        if not self.repository:
+            _MOCK_ORDERS.insert(0, order_dict)
 
         logger.info("New merchant order created: %s (%s)", tracking_number, payload.recipient_name)
         return MerchantOrderResponse(**order_dict)
@@ -663,11 +556,16 @@ class MerchantService:
         self,
         order_id_or_tracking: str,
         payload: MerchantOrderStatusUpdate,
+        owner: Optional[int] = None,
     ) -> Optional[MerchantOrderResponse]:
-        """Update order status and log webhook event."""
+        """Update a local demo order. Persisted parcel status belongs to delivery operations."""
         q = order_id_or_tracking.strip().lower()
+        if self.repository:
+            return None
         target: Optional[Dict[str, Any]] = None
         for o in _MOCK_ORDERS:
+            if owner is not None and o.get("merchant_id") != owner:
+                continue
             if o["id"].lower() == q or o["tracking_number"].lower() == q:
                 target = o
                 break
@@ -682,20 +580,6 @@ class MerchantService:
             target["courier_name"] = payload.courier_name
         if payload.courier_phone:
             target["courier_phone"] = payload.courier_phone
-
-        # Trigger webhook if event is subscribed
-        event_name = f"order.{payload.status}"
-        if event_name in _MOCK_WEBHOOK_CONFIG.get("subscribed_events", []):
-            _MOCK_WEBHOOK_LOGS.insert(0, {
-                "id": f"wh-log-{random.randint(100, 999)}",
-                "event": event_name,
-                "tracking_number": target["tracking_number"],
-                "status": 200,
-                "status_text": "OK",
-                "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                "duration_ms": random.randint(45, 90),
-                "payload_summary": f'{{"event":"{event_name}","tracking_number":"{target["tracking_number"]}","status":"{payload.status}"}}',
-            })
 
         return MerchantOrderResponse(**target)
 
@@ -733,9 +617,12 @@ class MerchantService:
         merchant = await self.get_merchant_by_identifier(merchant_id)
         kpis = await self.get_kpis(merchant_id)
         orders_resp = await self.get_orders(merchant_id=merchant_id, limit=6)
-        recent_orders = orders_resp if orders_resp else [MerchantOrderResponse(**o) for o in _MOCK_ORDERS[:6]]
+        recent_orders = orders_resp
         credentials = await self.get_credentials(merchant_id)
-        webhook_config = await self.get_webhook_config(merchant_id)
+        config = None
+        if self.repository and self.repository.session and merchant:
+            config = await webhooks.get_config(self.repository.session, merchant["id"])
+        webhook_config = WebhookConfigResponse(**webhooks.config_view(config))
 
         m_code = merchant.get("merchant_code", "") if merchant else ""
         b_name = merchant.get("business_name", "") if merchant else ""
@@ -754,7 +641,13 @@ class MerchantService:
     # ------------------------------------------------------------------
 
     async def get_credentials(self, merchant_id: str = "me") -> ApiCredentialsResponse:
-        merchant = await self.get_merchant_by_identifier(merchant_id) or _MOCK_MERCHANTS.get(1)
+        if self.repository:
+            record = await self._locked_credentials(merchant_id)
+            self._ensure_credentials(record)
+            await self.repository.session.flush()
+            merchant = self._format_merchant_dict(record)
+        else:
+            merchant = await self.get_merchant_by_identifier(merchant_id)
         if not merchant:
             return ApiCredentialsResponse(
                 merchant_id="",
@@ -777,7 +670,27 @@ class MerchantService:
             used_today=merchant.get("used_today", 0),
         )
 
+    async def _locked_credentials(self, merchant_id: str) -> Merchant:
+        record = await self.repository.session.scalar(
+            select(Merchant).where(Merchant.id == int(merchant_id))
+            .with_for_update().execution_options(populate_existing=True)
+        )
+        if record is None or record.approval_status != ApprovalStatus.APPROVED:
+            raise HTTPException(403, "Approved merchant account required.")
+        return record
+
     async def regenerate_key(self, merchant_id: str = "me", key_type: str = "live") -> ApiCredentialsResponse:
+        if key_type not in {"live", "test"}:
+            raise HTTPException(422, "Unknown API key type.")
+        if self.repository:
+            record = await self._locked_credentials(merchant_id)
+            token = f"nd_{key_type}_{secrets.token_hex(20)}"
+            if key_type == "live":
+                record.api_key = token
+            else:
+                record.test_api_key = token
+            await self.repository.session.flush()
+            return await self.get_credentials(merchant_id)
         merchant = await self.get_merchant_by_identifier(merchant_id) or _MOCK_MERCHANTS.get(1)
         if not merchant:
             return await self.get_credentials(merchant_id)
@@ -788,70 +701,3 @@ class MerchantService:
             merchant["live_key"] = new_token
         logger.info("API key regenerated for %s: %s", merchant.get("business_name"), key_type)
         return await self.get_credentials(merchant_id)
-
-    # ------------------------------------------------------------------
-    # Webhooks & Delivery Logs
-    # ------------------------------------------------------------------
-
-    async def get_webhook_config(self, merchant_id: str = "me") -> WebhookConfigResponse:
-        return WebhookConfigResponse(
-            target_url=_MOCK_WEBHOOK_CONFIG["target_url"],
-            secret_key=_MOCK_WEBHOOK_CONFIG["secret_key"],
-            is_active=_MOCK_WEBHOOK_CONFIG["is_active"],
-            subscribed_events=list(_MOCK_WEBHOOK_CONFIG["subscribed_events"]),
-        )
-
-    async def update_webhook_config(
-        self,
-        merchant_id: str = "me",
-        payload: Optional[WebhookConfigUpdate] = None,
-    ) -> WebhookConfigResponse:
-        if payload:
-            if payload.target_url is not None:
-                _MOCK_WEBHOOK_CONFIG["target_url"] = payload.target_url
-            if payload.secret_key is not None:
-                _MOCK_WEBHOOK_CONFIG["secret_key"] = payload.secret_key
-            if payload.is_active is not None:
-                _MOCK_WEBHOOK_CONFIG["is_active"] = payload.is_active
-            if payload.subscribed_events is not None:
-                _MOCK_WEBHOOK_CONFIG["subscribed_events"] = payload.subscribed_events
-        return await self.get_webhook_config(merchant_id)
-
-    async def send_test_webhook(
-        self,
-        merchant_id: str = "me",
-        event_type: str = "order.in_transit",
-        tracking_number: Optional[str] = None,
-    ) -> WebhookTestResponse:
-        """Simulate sending a signed webhook POST ping and record delivery log."""
-        trk = tracking_number or "ND-LK-890216"
-        log_id = f"wh-test-{int(datetime.now().timestamp() * 1000)}"
-        duration = random.randint(45, 85)
-        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
-        # Generate payload & signature simulation
-        payload_summary = f'{{"event":"{event_type}","tracking_number":"{trk}","hub":"Central Colombo","timestamp":"{now_str}"}}'
-
-        new_log = {
-            "id": log_id,
-            "event": event_type,
-            "tracking_number": trk,
-            "status": 200,
-            "status_text": "OK",
-            "timestamp": now_str,
-            "duration_ms": duration,
-            "payload_summary": payload_summary,
-        }
-        _MOCK_WEBHOOK_LOGS.insert(0, new_log)
-
-        return WebhookTestResponse(
-            log=WebhookDeliveryLogResponse(**new_log),
-            message=f"Webhook delivered successfully to {_MOCK_WEBHOOK_CONFIG['target_url']} with HTTP 200 OK ({duration}ms)",
-        )
-
-    async def get_webhook_logs(
-        self,
-        merchant_id: str = "me",
-        limit: int = 50,
-    ) -> List[WebhookDeliveryLogResponse]:
-        return [WebhookDeliveryLogResponse(**l) for l in _MOCK_WEBHOOK_LOGS[:limit]]
