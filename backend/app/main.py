@@ -2,6 +2,7 @@
 import asyncio
 import logging
 import math
+import os
 from contextlib import asynccontextmanager, suppress
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
@@ -38,7 +39,11 @@ async def lifespan(app: FastAPI):
     except Exception as exc:
         logger.warning("RabbitMQ connection skipped: %s", exc)
 
-    task = asyncio.create_task(webhook_worker()) if settings.DATABASE_URL else None
+    task = (
+        asyncio.create_task(webhook_worker())
+        if settings.DATABASE_URL and not os.getenv("VERCEL")
+        else None
+    )
     try:
         yield
     finally:
@@ -63,6 +68,12 @@ app = FastAPI(
     docs_url=f"{settings.API_V1_STR}/docs",
     redoc_url=f"{settings.API_V1_STR}/redoc",
     lifespan=lifespan,
+    telemetry={
+        "tracing": False,
+        "metrics": False,
+        "logs": False,
+        "operation_spans": False,
+    },
 )
 
 
