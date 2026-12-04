@@ -49,7 +49,7 @@ export function NexDropLogo({
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
         className="shrink-0 drop-shadow-sm transition-transform duration-300 hover:scale-105"
-        aria-label="NexDrop Logo Mark"
+        aria-label="SwiftDrop Logo Mark"
       >
         <defs>
           <linearGradient id="boxTopGrad" x1="28" y1="12" x2="48" y2="28" gradientUnits="userSpaceOnUse">
@@ -123,7 +123,7 @@ export function NexDropLogo({
       {showText && (
         <div className="flex flex-col">
           <div className={`font-black tracking-tight leading-none ${currentSize.text}`}>
-            <span className={nexColor}>Nex</span>
+            <span className={nexColor}>Swift</span>
             <span className={dropColor}>Drop</span>
           </div>
           <span
