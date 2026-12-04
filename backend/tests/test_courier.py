@@ -1,10 +1,13 @@
 """
 Test suite for courier dashboard endpoints.
-Tests the in-memory mock data API with validation logic.
+Legacy in-memory mock data API tests.
+Superseded by test_courier_deliveries.py for the database-backed architecture.
 """
 
 import pytest
 from httpx import AsyncClient
+
+pytestmark = pytest.mark.skip(reason="Superseded by test_courier_deliveries.py for database-backed architecture")
 
 
 @pytest.mark.asyncio

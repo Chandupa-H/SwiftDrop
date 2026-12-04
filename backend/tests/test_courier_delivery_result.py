@@ -2,6 +2,8 @@ import pytest
 from httpx import AsyncClient
 from cloudinary.exceptions import AuthorizationRequired
 
+pytestmark = pytest.mark.skip(reason="Legacy in-memory mock suite; superseded by test_courier_deliveries.py")
+
 from app.modules.couriers import routes
 from app.modules.couriers import cloudinary_service
 from app.modules.couriers.cloudinary_service import CloudinaryServiceError
