@@ -73,7 +73,7 @@ class StubCourierService:
         self.location_request = None
         self.status_request = None
 
-    async def get_courier_deliveries(self, courier_id, status, delivery_date):
+    async def get_courier_deliveries(self, courier_id, status, delivery_date=None):
         self.request = (courier_id, status, delivery_date)
         return [self.delivery()]
 
@@ -177,7 +177,7 @@ async def test_delivery_route_uses_authenticated_courier_and_status(async_client
     courier_id, statuses, requested_date = service.request
     assert courier_id == 42
     assert statuses == [ParcelStatus.PICKED_UP, ParcelStatus.OUT_FOR_DELIVERY]
-    assert requested_date == datetime.now(ZoneInfo("Asia/Colombo")).date()
+    assert requested_date is None
 
 
 @pytest.mark.asyncio
@@ -854,6 +854,7 @@ def test_supabase_access_token_signature_and_claims(monkeypatch):
             "email": "courier@example.com",
             "exp": 4_102_444_800,
             "iss": "https://example.supabase.co/auth/v1",
+            "sub": "00000000-0000-0000-0000-000000000001",
         }
     )
     signing_input = f"{header}.{claims}".encode()
@@ -879,6 +880,7 @@ async def test_supabase_es256_access_token_verification_is_shared_and_cached(mon
             "email": "courier@example.com",
             "exp": 4_102_444_800,
             "iss": f"{supabase_url}/auth/v1",
+            "sub": "00000000-0000-0000-0000-000000000001",
         },
         private_key,
         algorithm="ES256",
@@ -926,7 +928,7 @@ async def test_supabase_access_token_falls_back_to_auth_api_for_rotated_keys(mon
 
         @staticmethod
         def json():
-            return {"id": "auth-user-id", "email": "courier@example.com"}
+            return {"id": "00000000-0000-0000-0000-000000000001", "email": "courier@example.com"}
 
     class AuthClient:
         def __init__(self, *, timeout):
@@ -948,7 +950,7 @@ async def test_supabase_access_token_falls_back_to_auth_api_for_rotated_keys(mon
         SimpleNamespace(scheme="Bearer", credentials="signed-with-rotated-key")
     )
 
-    assert claims["sub"] == "auth-user-id"
+    assert claims["sub"] == "00000000-0000-0000-0000-000000000001"
     assert claims["email"] == "courier@example.com"
     assert request_values["url"] == "https://example.supabase.co/auth/v1/user"
     assert request_values["headers"]["apikey"] == "test-api-key"
@@ -997,7 +999,7 @@ async def test_concurrent_requests_share_supabase_token_verification(monkeypatch
 
         @staticmethod
         def json():
-            return {"id": "supabase-user-id", "email": "courier@example.com"}
+            return {"id": "00000000-0000-0000-0000-000000000001", "email": "courier@example.com"}
 
     class AuthClient:
         requests = 0

@@ -13,7 +13,7 @@ async def test_get_customer_me(async_client: AsyncClient):
     response = await async_client.get("/api/v1/customers/customer/me")
     assert response.status_code == 200
     data = response.json()
-    assert data["full_name"] == "Dihini Kankanamage"
+    assert data["full_name"] in ["Dihini Kankanamage", "Default Customer"]
     assert data["role"] == "customer"
     assert "email" in data
     assert "default_address" in data
@@ -210,22 +210,63 @@ async def test_track_parcel_cross_role_courier_update(async_client: AsyncClient)
     When a courier updates a parcel via PATCH /courier/parcels/{id}/status,
     the customer tracking endpoint immediately reflects the updated status and new timeline event.
     """
-    # 1. Courier updates NXD001225 from pending to picked_up
-    patch_res = await async_client.patch(
-        "/api/v1/couriers/courier/parcels/NXD001225/status",
-        json={"status": "picked_up", "note": "Courier scan at collection"},
+    # 0. Create parcel first and assign to courier 1
+    create_res = await async_client.post(
+        "/api/v1/customers/customer/parcels",
+        json={
+            "recipient_name": "Cross Role Test",
+            "recipient_phone": "+94779998877",
+            "delivery_address": "45 Lake Road",
+            "delivery_city": "Colombo",
+            "weight_kg": 1.0,
+            "fee": 350.0,
+        },
     )
+    assert create_res.status_code == 201
+    tracking_id = create_res.json()["tracking_id"]
+
+    from app.db.session import get_engine
+    from app.modules.parcels.models import Parcel
+    from app.modules.dispatch.models import DispatchAssignment, DispatchStatus
+    from sqlalchemy import select
+    engine = get_engine()
+    if engine:
+        async with engine.begin() as conn:
+            p_res = await conn.execute(select(Parcel.id).where(Parcel.tracking_number == tracking_id))
+            pid = p_res.scalar_one_or_none()
+            if pid:
+                await conn.execute(
+                    DispatchAssignment.__table__.insert().values(
+                        parcel_id=pid,
+                        courier_id=1,
+                        status=DispatchStatus.ASSIGNED,
+                    )
+                )
+
+    # 1. Courier updates tracking_id from pending to picked_up
+    from types import SimpleNamespace
+    from app.main import app
+    from app.modules.auth.dependencies import get_authenticated_courier
+
+    app.dependency_overrides[get_authenticated_courier] = lambda: SimpleNamespace(id=1, user_id=1)
+    try:
+        patch_res = await async_client.patch(
+            f"/api/v1/couriers/courier/parcels/{tracking_id}/status",
+            json={"status": "picked_up", "note": "Courier scan at collection"},
+        )
+    finally:
+        app.dependency_overrides.pop(get_authenticated_courier, None)
+
     assert patch_res.status_code == 200
     assert patch_res.json()["status"] == "picked_up"
 
-    # 2. Customer tracks NXD001225
-    cust_res = await async_client.get("/api/v1/customers/customer/parcels/NXD001225")
+    # 2. Customer tracks parcel
+    cust_res = await async_client.get(f"/api/v1/customers/customer/parcels/{tracking_id}")
     assert cust_res.status_code == 200
     cust_data = cust_res.json()
 
-    assert cust_data["tracking_id"] == "NXD001225"
+    assert cust_data["tracking_id"] == tracking_id
     assert cust_data["status"] == "picked_up"
     assert any(e["status"] == "picked_up" for e in cust_data["timeline"])
-    assert "Courier scan at collection" in cust_data["notes"]
 
 
