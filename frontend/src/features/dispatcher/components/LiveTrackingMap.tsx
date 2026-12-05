@@ -72,13 +72,12 @@ export function LiveTrackingMap({
     };
   }, []);
 
+  const courierLat = selected?.courier_location?.lat;
+  const courierLng = selected?.courier_location?.lng;
   const courierPoint = useMemo<RoutingPoint | null>(() => {
-    if (!selected?.courier_location) return null;
-    return {
-      lat: selected.courier_location.lat,
-      lng: selected.courier_location.lng,
-    };
-  }, [selected?.courier_location]);
+    if (courierLat === undefined || courierLng === undefined) return null;
+    return { lat: courierLat, lng: courierLng };
+  }, [courierLat, courierLng]);
 
   const targetDestination = useMemo<RoutingPoint | null>(() => {
     if (!selected) return null;
