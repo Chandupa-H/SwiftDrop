@@ -183,6 +183,8 @@ async def get_optional_db() -> AsyncGenerator[Optional[AsyncSession], None]:
             try:
                 yield session
                 await session.commit()
+                from app.modules.webhooks.service import after_request_commit
+                await after_request_commit(session)
             except Exception:
                 await session.rollback()
                 raise
@@ -206,6 +208,8 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
         try:
             yield session
             await session.commit()
+            from app.modules.webhooks.service import after_request_commit
+            await after_request_commit(session)
         except Exception:
             await session.rollback()
             raise

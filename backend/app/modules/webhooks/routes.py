@@ -1,6 +1,8 @@
 import json
+import os
+import secrets
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Header
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
@@ -48,3 +50,11 @@ async def ping(payload: WebhookTestPingRequest, merchant=Depends(get_authenticat
                 payload_sent=json.loads(row.payload_summary), message=row.status_text,
                 signature=(service.compute_hmac_signature(service.signing_secret(config),
                           row.payload_summary.encode()) if row.status_text != "Signing secret unavailable" else ""))
+
+
+@router.post("/internal/process-due", include_in_schema=False)
+async def process_due(authorization: str = Header(default="")):
+    expected = os.getenv("WEBHOOK_PROCESSOR_TOKEN", "")
+    if not expected or not secrets.compare_digest(authorization.encode(), ("Bearer " + expected).encode()):
+        raise HTTPException(401, "Unauthorized webhook processor.")
+    return {"processed": await service.process_due(limit=1)}
