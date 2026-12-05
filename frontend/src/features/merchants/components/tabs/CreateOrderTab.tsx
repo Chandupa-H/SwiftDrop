@@ -41,6 +41,7 @@ interface FormErrors {
   deliveryAddress?: string;
   deliveryCity?: string;
   weightKg?: string;
+  dimensions?: string;
   codAmount?: string;
 }
 
@@ -117,7 +118,23 @@ export function CreateOrderTab({ onOrderCreated, onCancel }: CreateOrderTabProps
       errors.weightKg = "Maximum allowable courier weight is 50 kg.";
     }
 
-    // 6. COD Amount (when COD selected)
+    // 6. Dimensions (Compulsory: Length, Width, Height)
+    const numLength = Number(lengthCm);
+    const numWidth = Number(widthCm);
+    const numHeight = Number(heightCm);
+    if (!lengthCm.trim() || !widthCm.trim() || !heightCm.trim()) {
+      errors.dimensions = "All dimensions (L, W, and H) are required.";
+    } else if (
+      isNaN(numLength) || numLength <= 0 ||
+      isNaN(numWidth) || numWidth <= 0 ||
+      isNaN(numHeight) || numHeight <= 0
+    ) {
+      errors.dimensions = "Length, width, and height must all be greater than 0 cm.";
+    } else if (numLength > 300 || numWidth > 300 || numHeight > 300) {
+      errors.dimensions = "Maximum allowable dimension is 300 cm per side.";
+    }
+
+    // 7. COD Amount (when COD selected)
     if (isCod) {
       const numCod = Number(codAmount);
       if (isNaN(numCod) || numCod < 100) {
@@ -147,6 +164,7 @@ export function CreateOrderTab({ onOrderCreated, onCancel }: CreateOrderTabProps
       deliveryAddress: true,
       deliveryCity: true,
       weightKg: true,
+      dimensions: true,
       codAmount: true,
     });
 
@@ -190,7 +208,7 @@ export function CreateOrderTab({ onOrderCreated, onCancel }: CreateOrderTabProps
     <div className="max-w-3xl mx-auto space-y-6">
       {/* Title */}
       <div className="bg-white border border-[#E5E7EB] rounded-xl p-6 shadow-sm">
-        <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-4">
+        <div className="flex items-center justify-between gap-3 border-b border-[#E5E7EB] pb-4">
           <div>
             <h2 className="text-xl font-bold text-[#064E3B] tracking-tight">
               Create New Delivery Shipment
@@ -199,7 +217,7 @@ export function CreateOrderTab({ onOrderCreated, onCancel }: CreateOrderTabProps
               The courier collects this parcel from the Business Address in your merchant profile and delivers it to the recipient below.
             </p>
           </div>
-          <span className="text-xs bg-emerald-100 text-[#064E3B] font-semibold px-2.5 py-1 rounded-full">
+          <span className="text-xs bg-emerald-100 text-[#064E3B] font-semibold px-2.5 py-1 rounded-full whitespace-nowrap shrink-0">
             Auto-Dispatched
           </span>
         </div>
@@ -385,7 +403,7 @@ export function CreateOrderTab({ onOrderCreated, onCancel }: CreateOrderTabProps
 
               <div>
                 <label className="block font-medium text-gray-700 mb-1">
-                  Dimensions (L × W × H cm)
+                  Dimensions (L × W × H cm) <span className="text-red-500">*</span>
                 </label>
                 <div className="grid grid-cols-3 gap-2">
                   <input
@@ -396,8 +414,16 @@ export function CreateOrderTab({ onOrderCreated, onCancel }: CreateOrderTabProps
                     title="Length in centimeters"
                     aria-label="Length in centimeters"
                     value={lengthCm}
-                    onChange={(e) => setLengthCm(e.target.value)}
-                    className="w-full px-2.5 py-2 border border-[#E5E7EB] rounded-lg focus:ring-2 focus:ring-[#064E3B] focus:outline-none text-xs bg-white text-center sm:text-left"
+                    onChange={(e) => {
+                      setLengthCm(e.target.value);
+                      if (submitError) setSubmitError(null);
+                    }}
+                    onBlur={() => handleBlur("dimensions")}
+                    className={`w-full px-2.5 py-2 border rounded-lg focus:outline-none text-xs bg-white text-center sm:text-left ${
+                      touched.dimensions && errors.dimensions
+                        ? "border-red-400 bg-red-50/20 focus:ring-2 focus:ring-red-400"
+                        : "border-[#E5E7EB] focus:ring-2 focus:ring-[#064E3B]"
+                    }`}
                   />
                   <input
                     type="number"
@@ -407,8 +433,16 @@ export function CreateOrderTab({ onOrderCreated, onCancel }: CreateOrderTabProps
                     title="Width in centimeters"
                     aria-label="Width in centimeters"
                     value={widthCm}
-                    onChange={(e) => setWidthCm(e.target.value)}
-                    className="w-full px-2.5 py-2 border border-[#E5E7EB] rounded-lg focus:ring-2 focus:ring-[#064E3B] focus:outline-none text-xs bg-white text-center sm:text-left"
+                    onChange={(e) => {
+                      setWidthCm(e.target.value);
+                      if (submitError) setSubmitError(null);
+                    }}
+                    onBlur={() => handleBlur("dimensions")}
+                    className={`w-full px-2.5 py-2 border rounded-lg focus:outline-none text-xs bg-white text-center sm:text-left ${
+                      touched.dimensions && errors.dimensions
+                        ? "border-red-400 bg-red-50/20 focus:ring-2 focus:ring-red-400"
+                        : "border-[#E5E7EB] focus:ring-2 focus:ring-[#064E3B]"
+                    }`}
                   />
                   <input
                     type="number"
@@ -418,10 +452,24 @@ export function CreateOrderTab({ onOrderCreated, onCancel }: CreateOrderTabProps
                     title="Height in centimeters"
                     aria-label="Height in centimeters"
                     value={heightCm}
-                    onChange={(e) => setHeightCm(e.target.value)}
-                    className="w-full px-2.5 py-2 border border-[#E5E7EB] rounded-lg focus:ring-2 focus:ring-[#064E3B] focus:outline-none text-xs bg-white text-center sm:text-left"
+                    onChange={(e) => {
+                      setHeightCm(e.target.value);
+                      if (submitError) setSubmitError(null);
+                    }}
+                    onBlur={() => handleBlur("dimensions")}
+                    className={`w-full px-2.5 py-2 border rounded-lg focus:outline-none text-xs bg-white text-center sm:text-left ${
+                      touched.dimensions && errors.dimensions
+                        ? "border-red-400 bg-red-50/20 focus:ring-2 focus:ring-red-400"
+                        : "border-[#E5E7EB] focus:ring-2 focus:ring-[#064E3B]"
+                    }`}
                   />
                 </div>
+                {touched.dimensions && errors.dimensions && (
+                  <p className="mt-1 text-[11px] text-red-600 flex items-center gap-1 font-medium">
+                    <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
+                    <span>{errors.dimensions}</span>
+                  </p>
+                )}
               </div>
             </div>
 

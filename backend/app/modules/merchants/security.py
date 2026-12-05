@@ -1,6 +1,7 @@
 import time
 import secrets
 import logging
+from datetime import datetime, timezone
 from typing import Optional
 from fastapi import Header, HTTPException, status, Depends
 from sqlalchemy import select
@@ -11,6 +12,8 @@ from app.modules.users.models import User, UserRole
 from app.modules.merchants.models import Merchant, ApprovalStatus
 
 logger = logging.getLogger(__name__)
+
+DAILY_API_RATE_LIMIT = 10000
 
 # In-memory OAuth token cache: token -> (merchant_id, expires_at)
 _OAUTH_TOKEN_CACHE: dict[str, tuple[int, float]] = {}
@@ -76,6 +79,7 @@ async def get_authenticated_merchant(
     merchant = await session.scalar(stmt)
     if merchant:
         _validate_merchant_approval(merchant)
+        await _record_daily_api_usage(session, merchant)
         return merchant
 
     raise HTTPException(
@@ -83,6 +87,21 @@ async def get_authenticated_merchant(
         detail="Invalid API key or access token. Access denied.",
         headers={"WWW-Authenticate": "Bearer"},
     )
+
+
+async def _record_daily_api_usage(session: AsyncSession, merchant: Merchant) -> None:
+    """Enforce and increment the merchant's daily API request counter."""
+    today = datetime.now(timezone.utc).date()
+    current_count = merchant.api_requests_today if merchant.api_requests_date == today else 0
+    if (current_count or 0) >= DAILY_API_RATE_LIMIT:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Daily API rate limit of {DAILY_API_RATE_LIMIT:,} requests exceeded. Quota resets tomorrow (UTC).",
+        )
+    merchant.api_requests_date = today
+    merchant.api_requests_today = (current_count or 0) + 1
+    # Commit immediately so read-only GET endpoints persist usage and release SQLite locks before route execution.
+    await session.commit()
 
 
 def _validate_merchant_approval(merchant: Merchant) -> None:

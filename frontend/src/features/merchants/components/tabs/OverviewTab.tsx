@@ -7,6 +7,7 @@ import {
 } from "../../utils/order-status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { MerchantOverviewCharts } from "../MerchantOverviewCharts";
 import {
   Package,
   Truck,
@@ -163,6 +164,9 @@ export function OverviewTab({
           <p className="text-[11px] text-emerald-700 font-medium mt-1">Next payout Friday</p>
         </div>
       </div>
+
+      {/* Live Analytics Charts (Real Data) */}
+      <MerchantOverviewCharts orders={orders} />
 
       {/* Integration Shortcuts Row */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

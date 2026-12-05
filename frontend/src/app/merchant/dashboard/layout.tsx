@@ -6,6 +6,10 @@ import {
   MerchantTopbarUserSkeleton,
 } from "@/features/merchants/components/MerchantTopbarUser";
 import { MerchantAccessGuard } from "@/features/merchants/components/MerchantAccessGuard";
+import {
+  MerchantBell,
+  MerchantNotificationsProvider,
+} from "@/features/merchants/components/MerchantNotifications";
 
 export const metadata = {
   title: "Merchant Dashboard — NexDrop",
@@ -21,16 +25,19 @@ export default function MerchantDashboardLayout({
 
   return (
     <MerchantAccessGuard>
-      <DashboardShell
-        config={config}
-        userSlot={
-          <Suspense fallback={<MerchantTopbarUserSkeleton />}>
-            <MerchantTopbarUser profileHref={config.profileHref ?? `${config.basePath}/dashboard?tab=api`} />
-          </Suspense>
-        }
-      >
-        {children}
-      </DashboardShell>
+      <MerchantNotificationsProvider>
+        <DashboardShell
+          config={config}
+          notificationSlot={<MerchantBell />}
+          userSlot={
+            <Suspense fallback={<MerchantTopbarUserSkeleton />}>
+              <MerchantTopbarUser profileHref={config.profileHref ?? `${config.basePath}/dashboard?tab=api`} />
+            </Suspense>
+          }
+        >
+          {children}
+        </DashboardShell>
+      </MerchantNotificationsProvider>
     </MerchantAccessGuard>
   );
 }

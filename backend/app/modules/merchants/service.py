@@ -6,6 +6,7 @@ import secrets
 import logging
 import random
 from datetime import datetime, timezone
+from app.modules.merchants.security import DAILY_API_RATE_LIMIT
 from typing import Optional, List, Dict, Any, Tuple
 
 from sqlalchemy import select, or_, func, cast, String
@@ -121,8 +122,12 @@ class MerchantService:
             "test_key": getattr(db_m, "test_api_key", None) or "",
             "client_id": getattr(db_m, "client_id", None) or f"nexdrop_app_{db_m.id}",
             "client_secret": getattr(db_m, "client_secret", None) or "",
-            "rate_limit_per_day": 10000,
-            "used_today": 0,
+            "rate_limit_per_day": DAILY_API_RATE_LIMIT,
+            "used_today": (
+                int(getattr(db_m, "api_requests_today", 0) or 0)
+                if getattr(db_m, "api_requests_date", None) == datetime.now(timezone.utc).date()
+                else 0
+            ),
         }
 
     # ------------------------------------------------------------------

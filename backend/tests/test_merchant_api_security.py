@@ -185,3 +185,33 @@ async def test_approval_issues_usable_credentials(async_client, db, monkeypatch)
         assert (await session.get(User, merchant.user_id)).is_active
         response = await async_client.get("/api/v1/merchants/deliveries", headers={"X-API-Key": merchant.api_key})
         assert response.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_daily_api_usage_increments_and_persists(async_client, db):
+    before = (await async_client.get("/api/v1/merchants/me/credentials")).json()
+    assert before["usedToday"] == 0
+
+    created = await async_client.post(
+        "/api/v1/merchants/deliveries",
+        headers={"X-API-Key": before["liveKey"]},
+        json={
+            "recipient_name": "Nimal Perera",
+            "recipient_phone": "+94771234567",
+            "delivery_address": "12 Galle Road",
+            "delivery_city": "Colombo",
+        },
+    )
+    assert created.status_code == 201
+
+    after_create = (await async_client.get("/api/v1/merchants/me/credentials")).json()
+    assert after_create["usedToday"] == 1
+
+    listed = await async_client.get(
+        "/api/v1/merchants/deliveries",
+        headers={"X-API-Key": before["liveKey"]},
+    )
+    assert listed.status_code == 200
+
+    after_list = (await async_client.get("/api/v1/merchants/me/credentials")).json()
+    assert after_list["usedToday"] == 2

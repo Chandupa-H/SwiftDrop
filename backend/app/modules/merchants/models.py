@@ -1,6 +1,7 @@
+from datetime import date
 import enum
 from typing import Optional
-from sqlalchemy import String, Integer, ForeignKey, Enum, Text
+from sqlalchemy import String, Integer, ForeignKey, Enum, Text, Date
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base, TimestampMixin
 
@@ -44,3 +45,7 @@ class Merchant(Base, TimestampMixin):
     test_api_key: Mapped[Optional[str]] = mapped_column(String(128), unique=True, nullable=True)
     client_id: Mapped[Optional[str]] = mapped_column(String(64), unique=True, nullable=True)
     client_secret: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+
+    # Daily API request metering
+    api_requests_today: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    api_requests_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)

@@ -271,20 +271,37 @@ console.log('Shipment Created:', data.tracking_number);`;
         </div>
 
         {/* Quota & Usage Bar */}
-        <div className="mt-6 p-4 border border-[#E5E7EB] rounded-xl bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs">
-          <div>
-            <span className="text-gray-500 block">Daily API Rate Limit</span>
-            <strong className="text-gray-900 text-sm">
-              {credentials.usedToday} / {credentials.rateLimitPerDay.toLocaleString()} requests used today
-            </strong>
-          </div>
-          <div className="w-full sm:w-64 bg-gray-200 h-2.5 rounded-full overflow-hidden">
-            <div
-              className="bg-[#16A34A] h-2.5 rounded-full"
-              style={{ width: `${(credentials.usedToday / credentials.rateLimitPerDay) * 100}%` }}
-            />
-          </div>
-        </div>
+        {(() => {
+          const used = credentials.usedToday || 0;
+          const limit = credentials.rateLimitPerDay || 10000;
+          const rawPct = limit > 0 ? (used / limit) * 100 : 0;
+          const barWidth = used > 0 ? Math.min(100, Math.max(2, rawPct)) : 0;
+          const pctLabel =
+            used === 0 ? "0%" : rawPct < 0.1 ? "< 0.1%" : `${rawPct.toFixed(1)}%`;
+
+          return (
+            <div className="mt-6 p-4 border border-[#E5E7EB] rounded-xl bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs">
+              <div>
+                <span className="text-gray-500 block">Daily API Rate Limit</span>
+                <strong className="text-gray-900 text-sm">
+                  {used.toLocaleString()} / {limit.toLocaleString()} requests used today
+                </strong>
+              </div>
+              <div className="w-full sm:w-64 space-y-1">
+                <div className="w-full bg-gray-200 h-2.5 rounded-full overflow-hidden">
+                  <div
+                    className="bg-[#16A34A] h-2.5 rounded-full transition-all duration-300"
+                    style={{ width: `${barWidth}%` }}
+                  />
+                </div>
+                <div className="flex justify-between text-[11px] text-gray-500">
+                  <span>{pctLabel} used</span>
+                  <span>{(limit - used).toLocaleString()} remaining</span>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Collapsible Integration Code Examples & REST Endpoints (For Developers) */}

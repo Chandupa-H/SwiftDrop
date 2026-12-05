@@ -30,6 +30,19 @@ class MerchantRegisterRequest(MerchantBase):
     role_designation: Optional[str] = None
     direct_phone: Optional[str] = None
 
+    @field_validator("registration_number")
+    @classmethod
+    def validate_registration_number(cls, v: str) -> str:
+        import re
+        cleaned = re.sub(r"\s+", " ", v.strip().upper())
+        if len(cleaned) < 5 or len(cleaned) > 50:
+            raise ValueError("Business registration number must be 5–50 characters (e.g. PV 12345 / 2024).")
+        if not re.match(r"^[A-Z0-9][A-Z0-9\s/\-]*[A-Z0-9]$", cleaned):
+            raise ValueError("Use only letters, numbers, spaces, '/' or '-' (e.g. PV 12345 / 2024).")
+        if not re.search(r"[A-Z]", cleaned) or len(re.findall(r"\d", cleaned)) < 3:
+            raise ValueError("Enter a valid business registration number with prefix letters and at least 3 digits (e.g. PV 12345).")
+        return cleaned
+
     @field_validator("confirm_password")
     @classmethod
     def passwords_match(cls, v: Optional[str], info) -> Optional[str]:

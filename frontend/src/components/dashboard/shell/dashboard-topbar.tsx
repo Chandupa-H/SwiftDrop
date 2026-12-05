@@ -32,6 +32,19 @@ export function DashboardTopbar({
   const searchParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
 
   useEffect(() => {
+    if (config.role !== "merchant" || typeof window === "undefined") return;
+    const syncInputFromUrl = () => {
+      const q = new URLSearchParams(window.location.search).get("q") || "";
+      if (searchRef.current && searchRef.current.value !== q) {
+        searchRef.current.value = q;
+      }
+    };
+    syncInputFromUrl();
+    window.addEventListener("popstate", syncInputFromUrl);
+    return () => window.removeEventListener("popstate", syncInputFromUrl);
+  }, [config.role, pathname]);
+
+  useEffect(() => {
     if (mobileSearchOpen) searchRef.current?.focus();
   }, [mobileSearchOpen]);
 
@@ -81,13 +94,36 @@ export function DashboardTopbar({
             type="search"
             placeholder={config.searchPlaceholder}
             aria-label="Search dashboard"
+            onChange={(event) => {
+              const term = event.target.value;
+              if (config.role === "merchant") {
+                const params = new URLSearchParams(window.location.search);
+                params.set("tab", "orders");
+                if (term.trim()) {
+                  params.set("q", term.trim());
+                } else {
+                  params.delete("q");
+                }
+                router.replace(`/merchant/dashboard?${params.toString()}`, { scroll: false });
+              }
+            }}
             onKeyDown={(event) => {
               if (event.key === "Escape") {
                 event.currentTarget.blur();
                 setMobileSearchOpen(false);
               } else if (event.key === "Enter") {
                 const term = event.currentTarget.value.trim();
-                if (term) {
+                if (config.role === "merchant") {
+                  const params = new URLSearchParams(window.location.search);
+                  params.set("tab", "orders");
+                  if (term) {
+                    params.set("q", term);
+                  } else {
+                    params.delete("q");
+                  }
+                  router.push(`/merchant/dashboard?${params.toString()}`, { scroll: false });
+                  setMobileSearchOpen(false);
+                } else if (term) {
                   if (config.role === "courier") {
                     router.push(`/courier/dashboard?tracking_id=${encodeURIComponent(term)}`);
                     setMobileSearchOpen(false);

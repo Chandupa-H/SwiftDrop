@@ -1,9 +1,11 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { supabase } from "@/lib/supabase/client";
 import apiClient, { ApiError } from "@/lib/api-client";
 import type { MerchantRegisterRequest, MerchantRegistrationResponse } from "@/features/merchants";
+
+const REGISTER_DRAFT_STORAGE_KEY = "nexdrop_merchant_register_draft";
 
 // ---------------------------------------------------------------------------
 // Form data split by step
@@ -57,6 +59,56 @@ export function useMerchantRegister() {
 
   const [accountErrors, setAccountErrors] = useState<FormErrors<AccountFormData>>({});
   const [businessErrors, setBusinessErrors] = useState<FormErrors<BusinessFormData>>({});
+  const hasHydratedDraftRef = useRef(false);
+
+  // Restore saved draft on mount so refreshing preserves entered fields & step
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const raw = localStorage.getItem(REGISTER_DRAFT_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          step?: number;
+          accountData?: Partial<AccountFormData>;
+          businessData?: Partial<BusinessFormData>;
+        };
+        if (parsed.accountData && typeof parsed.accountData === "object") {
+          setAccountData((prev) => ({
+            ...prev,
+            full_name: parsed.accountData?.full_name || prev.full_name,
+            email: parsed.accountData?.email || prev.email,
+            direct_phone: parsed.accountData?.direct_phone ?? prev.direct_phone,
+            role_designation: parsed.accountData?.role_designation ?? prev.role_designation,
+          }));
+        }
+        if (parsed.businessData && typeof parsed.businessData === "object") {
+          setBusinessData((prev) => ({ ...prev, ...parsed.businessData }));
+        }
+        if (typeof parsed.step === "number" && parsed.step >= 0 && parsed.step <= 2) {
+          setStep(parsed.step);
+        }
+      }
+    } catch {
+      // ignore corrupted draft data
+    } finally {
+      hasHydratedDraftRef.current = true;
+    }
+  }, []);
+
+  // Persist draft whenever fields or step change
+  useEffect(() => {
+    if (!hasHydratedDraftRef.current || typeof window === "undefined" || step >= 3 || result) {
+      return;
+    }
+    try {
+      localStorage.setItem(
+        REGISTER_DRAFT_STORAGE_KEY,
+        JSON.stringify({ step, accountData, businessData })
+      );
+    } catch {
+      // ignore localStorage quota errors
+    }
+  }, [step, accountData, businessData, result]);
 
   // -------------------------------------------------------------------------
   // Validation
@@ -95,8 +147,15 @@ export function useMerchantRegister() {
       errors.business_name = "Business name is required.";
     }
 
-    if (!businessData.registration_number.trim()) {
+    const regNo = businessData.registration_number.trim().toUpperCase().replace(/\s+/g, " ");
+    if (!regNo) {
       errors.registration_number = "Registration number is required.";
+    } else if (regNo.length < 5 || regNo.length > 50) {
+      errors.registration_number = "Registration number must be 5–50 characters (e.g. PV 12345 / 2024).";
+    } else if (!/^[A-Z0-9][A-Z0-9\s/\-]*[A-Z0-9]$/.test(regNo)) {
+      errors.registration_number = "Use only letters, numbers, spaces, '/' or '-' (e.g. PV 12345 / 2024).";
+    } else if (!/[A-Z]/.test(regNo) || (regNo.match(/\d/g) || []).length < 3) {
+      errors.registration_number = "Enter a valid BR number with prefix letters and at least 3 digits (e.g. PV 12345).";
     }
 
     if (!businessData.business_type) {
@@ -153,6 +212,7 @@ export function useMerchantRegister() {
     const payload: MerchantRegisterRequest = {
       ...accountData,
       ...businessData,
+      registration_number: businessData.registration_number.trim().toUpperCase().replace(/\s+/g, " "),
       business_type: businessData.business_type || undefined,
       website_url: businessData.website_url || undefined,
     };
@@ -162,6 +222,7 @@ export function useMerchantRegister() {
       setResult(response);
       if (typeof window !== "undefined") {
         try {
+          localStorage.removeItem(REGISTER_DRAFT_STORAGE_KEY);
           localStorage.setItem(
             "nexdrop_merchant_application",
             JSON.stringify({

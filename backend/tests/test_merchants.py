@@ -166,3 +166,28 @@ def test_merchant_registration_and_status_flow():
     assert status_info is not None
     assert status_info["business_name"] == "Lanka Craftworks"
     assert status_info["approval_status"] == ApprovalStatus.PENDING
+
+
+@pytest.mark.parametrize("bad_br", ["abc", "123456", "fffff", "pv-12", "PV@12345"])
+def test_merchant_register_request_rejects_invalid_br_number(bad_br):
+    with pytest.raises(ValidationError):
+        MerchantRegisterRequest(
+            email="test@merchant.com",
+            full_name="Test Merchant",
+            business_name="Acme Retail Ltd",
+            registration_number=bad_br,
+            contact_phone="+94771234567",
+            business_address="123 Galle Road, Colombo",
+        )
+
+
+def test_merchant_register_request_normalizes_valid_br_number():
+    req = MerchantRegisterRequest(
+        email="test@merchant.com",
+        full_name="Test Merchant",
+        business_name="Acme Retail Ltd",
+        registration_number="  pv   12345 / 2024 ",
+        contact_phone="+94771234567",
+        business_address="123 Galle Road, Colombo",
+    )
+    assert req.registration_number == "PV 12345 / 2024"

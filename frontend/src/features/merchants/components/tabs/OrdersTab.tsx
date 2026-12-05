@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import type { MerchantOrder, OrderStatus, MerchantKpis } from "../../types";
 import {
   ORDER_STATUSES,
@@ -23,6 +23,7 @@ import {
 interface OrdersTabProps {
   orders: MerchantOrder[];
   kpis?: MerchantKpis;
+  initialSearch?: string;
   onSelectOrder: (order: MerchantOrder) => void;
   onNavigateCreate: () => void;
 }
@@ -30,11 +31,16 @@ interface OrdersTabProps {
 export function OrdersTab({
   orders,
   kpis,
+  initialSearch = "",
   onSelectOrder,
   onNavigateCreate,
 }: OrdersTabProps) {
   const [filter, setFilter] = useState<"all" | OrderStatus>("all");
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(initialSearch);
+
+  useEffect(() => {
+    setSearch(initialSearch);
+  }, [initialSearch]);
 
   const filteredOrders = useMemo(() => {
     return orders.filter((o) => {
@@ -159,7 +165,23 @@ export function OrdersTab({
               type="text"
               placeholder="Search by ID, name, city..."
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                setSearch(val);
+                if (typeof window !== "undefined") {
+                  const params = new URLSearchParams(window.location.search);
+                  if (val.trim()) {
+                    params.set("q", val.trim());
+                  } else {
+                    params.delete("q");
+                  }
+                  window.history.replaceState(null, "", `${window.location.pathname}?${params.toString()}`);
+                  const topbarInput = document.querySelector<HTMLInputElement>(".dashboard-search input");
+                  if (topbarInput && topbarInput.value !== val) {
+                    topbarInput.value = val;
+                  }
+                }
+              }}
               className="text-xs pl-8 pr-3 py-2 border border-[#E5E7EB] rounded-lg bg-[#F8FAF8] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#064E3B] w-56 sm:w-64"
             />
             <Search className="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-2.5 pointer-events-none" />

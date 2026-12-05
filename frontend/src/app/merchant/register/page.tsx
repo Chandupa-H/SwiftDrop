@@ -140,7 +140,7 @@ function StepBusiness() {
           value={businessData.registration_number}
           onChange={(e) => setBusinessData((d) => ({ ...d, registration_number: e.target.value }))}
           error={businessErrors.registration_number}
-          helperText="As shown on your Certificate of Incorporation."
+          helperText="Format: prefix letters + at least 3 digits (e.g. PV 12345 / 2024)."
         />
 
         <Select

@@ -17,6 +17,7 @@ import { ApiTab } from "./tabs/ApiTab";
 import { WebhooksTab } from "./tabs/WebhooksTab";
 import { ParcelDetailModal } from "./ParcelDetailModal";
 import { MerchantProfileView } from "./MerchantProfileView";
+import { useMerchantNotifications } from "./MerchantNotifications";
 
 type ActiveTab = "overview" | "orders" | "create" | "api" | "webhooks" | "profile";
 
@@ -26,16 +27,22 @@ export function MerchantDashboardView() {
 
   // Read initial tab from search param
   const initialTabParam = searchParams.get("tab") as ActiveTab | null;
+  const searchQuery = searchParams.get("q") || "";
   const [activeTab, setActiveTab] = useState<ActiveTab>(
-    initialTabParam && ["overview", "orders", "create", "api", "webhooks", "profile"].includes(initialTabParam)
-      ? initialTabParam
-      : "overview"
+    searchQuery
+      ? "orders"
+      : initialTabParam && ["overview", "orders", "create", "api", "webhooks", "profile"].includes(initialTabParam)
+        ? initialTabParam
+        : "overview"
   );
 
   // Sync state if query changes
   useEffect(() => {
     const tabParam = searchParams.get("tab") as ActiveTab | null;
-    if (tabParam && ["overview", "orders", "create", "api", "webhooks", "profile"].includes(tabParam)) {
+    const qParam = searchParams.get("q");
+    if (qParam) {
+      setActiveTab("orders");
+    } else if (tabParam && ["overview", "orders", "create", "api", "webhooks", "profile"].includes(tabParam)) {
       setActiveTab(tabParam);
     }
   }, [searchParams]);
@@ -190,6 +197,14 @@ export function MerchantDashboardView() {
     const handleWindowFocus = () => {
       if (document.visibilityState === "visible") {
         void refreshOrders();
+        apiClient
+          .getMerchantCredentials(merchantId)
+          .then((fresh) => {
+            if (isMounted && fresh?.liveKey) {
+              setCredentials(fresh);
+            }
+          })
+          .catch(() => {});
       }
     };
 
@@ -204,6 +219,28 @@ export function MerchantDashboardView() {
       window.removeEventListener("focus", handleWindowFocus);
     };
   }, [merchantId]);
+
+  const { syncOrders } = useMerchantNotifications();
+
+  useEffect(() => {
+    syncOrders(orders);
+  }, [orders, syncOrders]);
+
+  useEffect(() => {
+    if (activeTab !== "api") return;
+    let mounted = true;
+    apiClient
+      .getMerchantCredentials(merchantId)
+      .then((fresh) => {
+        if (mounted && fresh?.liveKey) {
+          setCredentials(fresh);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [activeTab, merchantId]);
 
   const selectedOrder = orders.find((order) => order.id === selectedOrderId) ?? null;
   const kpis = useMemo(() => calculateMerchantKpis(orders), [orders]);
@@ -326,6 +363,7 @@ export function MerchantDashboardView() {
         <OrdersTab
           orders={orders}
           kpis={kpis}
+          initialSearch={searchQuery}
           onSelectOrder={(ord) => setSelectedOrderId(ord.id)}
           onNavigateCreate={() => handleTabChange("create")}
         />
