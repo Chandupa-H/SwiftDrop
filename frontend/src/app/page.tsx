@@ -157,7 +157,7 @@ export default function Home() {
               </h1>
 
               <p className="text-base sm:text-lg text-[#1F2937]/80 leading-relaxed max-w-2xl">
-                From on-demand doorstep pickups to automated e-commerce fulfillment, NexDrop coordinates senders, couriers, and merchants through intelligent algorithmic dispatch across Western Province and island-wide hubs.
+                From on-demand doorstep pickups to automated e-commerce fulfillment, SwiftDrop coordinates senders, couriers, and merchants through intelligent algorithmic dispatch across Western Province and island-wide hubs.
               </p>
 
               {/* Key Value Highlights */}
@@ -267,7 +267,7 @@ export default function Home() {
                         <span className="relative inline-flex rounded-full h-3 w-3 bg-[#A3E635]" />
                       </span>
                       <div>
-                        <div className="text-xs uppercase tracking-wider text-emerald-200 font-semibold">NexDrop Smart Grid</div>
+                        <div className="text-xs uppercase tracking-wider text-emerald-200 font-semibold">SwiftDrop Smart Grid</div>
                         <div className="text-sm font-bold text-white">Live Logistics Engine</div>
                       </div>
                     </div>

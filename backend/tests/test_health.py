@@ -24,7 +24,7 @@ async def test_root_endpoint(async_client: AsyncClient):
     response = await async_client.get("/")
     assert response.status_code == 200
     data = response.json()
-    assert data["service"] == "NexDrop API"
+    assert data["service"] == "SwiftDrop API"
     assert data["health"] == "/api/v1/health"
 
 

@@ -2,7 +2,7 @@ import { WelcomeHeader } from "@/components/dashboard";
 import { DispatchConsole } from "@/features/dispatcher/components/DispatchConsole";
 
 export const metadata = {
-  title: "Dispatch Console | NexDrop",
+  title: "Dispatch Console | SwiftDrop",
   description: "Manage courier assignments, fleet workloads, and warehouse routing.",
 };
 

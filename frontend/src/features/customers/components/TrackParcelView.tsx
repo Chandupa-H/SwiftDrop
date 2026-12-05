@@ -282,7 +282,7 @@ export function TrackParcelView() {
       <div className="w-full">
         <SectionCard
           title="Track a Shipment"
-          subtitle="Enter any NexDrop tracking code to view live delivery milestones"
+          subtitle="Enter any SwiftDrop tracking code to view live delivery milestones"
         >
           <form onSubmit={handleSearchSubmit} className="pt-2 space-y-4">
             <div className="flex flex-col sm:flex-row gap-3">

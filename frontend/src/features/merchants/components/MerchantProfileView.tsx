@@ -431,7 +431,7 @@ export function MerchantProfileView() {
         </h1>
         <p className="mt-2 max-w-2xl text-sm leading-6 text-[#5b7266]">
           Keep your account and business information current, and manage how
-          your team signs in to NexDrop.
+          your team signs in to SwiftDrop.
         </p>
       </header>
 

@@ -5,7 +5,7 @@ import { getCustomerProfile } from "@/features/customers/api/customer.server";
 import { mapCustomerProfile } from "@/features/customers/api/customer.mappers";
 
 export const metadata = {
-  title: "Saved Addresses - NexDrop Customer",
+  title: "Saved Addresses - SwiftDrop Customer",
   description:
     "Manage frequently used pickup origin locations and recipient drop-off destinations for rapid booking.",
 };

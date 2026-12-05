@@ -5,7 +5,7 @@ import MerchantDashboardLoading from "./loading";
 export const instant = false;
 
 export const metadata = {
-  title: "Merchant Dashboard — NexDrop",
+  title: "Merchant Dashboard — SwiftDrop",
   description: "Merchant delivery management portal: parcel tracking, order creation, API keys, and webhooks.",
 };
 

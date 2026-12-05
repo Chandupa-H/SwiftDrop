@@ -3,8 +3,8 @@ import { PageHeader } from "@/components/dashboard";
 import { TrackParcelView } from "@/features/customers/components/TrackParcelView";
 
 export const metadata = {
-  title: "Track Parcel - NexDrop Customer",
-  description: "Track your NexDrop courier parcel in real time with live status updates and milestone history.",
+  title: "Track Parcel - SwiftDrop Customer",
+  description: "Track your SwiftDrop courier parcel in real time with live status updates and milestone history.",
 };
 
 export default function CustomerTrackPage() {

@@ -1,6 +1,6 @@
-# NexDrop — Parcel Delivery & Courier Management System
+# SwiftDrop — Parcel Delivery & Courier Management System
 
-NexDrop is a modern, modular monolith web platform for end-to-end parcel shipping, courier fleet dispatching, and real-time package tracking. Built for a 10-member university engineering team, the architecture prioritizes strict domain separation, type safety, and clean boundaries.
+SwiftDrop is a modern, modular monolith web platform for end-to-end parcel shipping, courier fleet dispatching, and real-time package tracking. Built for a 10-member university engineering team, the architecture prioritizes strict domain separation, type safety, and clean boundaries.
 
 ---
 
@@ -22,7 +22,7 @@ NexDrop is a modern, modular monolith web platform for end-to-end parcel shippin
 ## Project Structure
 
 ```text
-nexdrop/
+swiftdrop/
 ├── frontend/                     # Next.js 16 App Router application
 │   ├── src/
 │   │   ├── app/                  # Next.js pages and layouts
@@ -226,7 +226,7 @@ npm test
 
 ## Database Migrations (Neon PostgreSQL & Alembic)
 
-NexDrop uses Alembic for declarative schema migrations. Database tables are **never** created automatically on startup.
+SwiftDrop uses Alembic for declarative schema migrations. Database tables are **never** created automatically on startup.
 
 When you are ready to connect to your live Neon database:
 1. Obtain your Neon connection string from the [Neon Console](https://console.neon.tech).

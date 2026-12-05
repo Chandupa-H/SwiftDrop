@@ -5,7 +5,7 @@ import {
 } from "@/features/couriers/components/AssignedDeliveries";
 
 export const metadata = {
-  title: "Assigned Deliveries — NexDrop",
+  title: "Assigned Deliveries — SwiftDrop",
   description: "View and filter the deliveries assigned to you.",
 };
 

@@ -111,7 +111,7 @@ export function ParcelDetailModal({
             <div className="bg-[#F8FAF8] border border-[#E5E7EB] rounded-xl p-6 space-y-5 print:p-0 print:border-none">
               <div className="flex justify-between items-start border-b border-[#E5E7EB] pb-4">
                 <div>
-                  <h3 className="font-extrabold text-xl text-[#064E3B] tracking-tight">NexDrop Official Delivery Receipt</h3>
+                  <h3 className="font-extrabold text-xl text-[#064E3B] tracking-tight">SwiftDrop Official Delivery Receipt</h3>
                   <p className="text-xs text-[#64748B]">Automated Island-wide Courier Management</p>
                 </div>
                 <div className="text-right">
@@ -124,7 +124,7 @@ export function ParcelDetailModal({
                 <div>
                   <span className="text-[#64748B] block">Sender / Merchant</span>
                   <strong className="text-[#064E3B] text-sm">
-                    {merchantName || "NexDrop Merchant Partner"}
+                    {merchantName || "SwiftDrop Merchant Partner"}
                   </strong>
                   <p className="text-gray-600">
                     {order.pickupAddress || "Pickup address unavailable"}

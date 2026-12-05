@@ -6,7 +6,7 @@ import { Shield, Hash } from "lucide-react";
 import DispatcherProfileLoading from "./loading";
 
 export const metadata = {
-  title: "Dispatcher Profile — NexDrop",
+  title: "Dispatcher Profile — SwiftDrop",
   description: "Dispatcher account and role details.",
 };
 
@@ -19,7 +19,7 @@ async function DispatcherProfileData() {
       <div>
         <h1 className="text-2xl font-bold text-[var(--dashboard-text)]">Dispatcher Profile</h1>
         <p className="text-sm text-[var(--dashboard-muted)] mt-1">
-          Your account credentials and role assignments on NexDrop.
+          Your account credentials and role assignments on SwiftDrop.
         </p>
       </div>
 

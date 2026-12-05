@@ -3,8 +3,8 @@ import { DashboardShell } from "@/components/dashboard";
 import { AdminTopbarUser } from "@/features/admin/components/AdminTopbarUser";
 
 export const metadata = {
-  title: "Admin Dashboard — NexDrop",
-  description: "NexDrop administrative dashboard for platform, fleet, and logistics management.",
+  title: "Admin Dashboard — SwiftDrop",
+  description: "SwiftDrop administrative dashboard for platform, fleet, and logistics management.",
 };
 
 export default function AdminLayout({

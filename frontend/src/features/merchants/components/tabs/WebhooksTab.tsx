@@ -224,7 +224,7 @@ export function WebhooksTab({ merchantId, initialConfig, initialLogs, onSaved }:
               </p>
             ) : (
               <p className="text-[11px] text-gray-400 mt-1">
-                NexDrop delivers JSON payloads via POST with header <code className="text-[#064E3B]">X-NexDrop-Signature</code>.
+                SwiftDrop delivers JSON payloads via POST with header <code className="text-[#064E3B]">X-NexDrop-Signature</code>.
               </p>
             )}
           </div>

@@ -58,7 +58,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
-    description="NexDrop Modular Monolith Backend API for Parcel Delivery & Courier Management",
+    description="SwiftDrop Modular Monolith Backend API for Parcel Delivery & Courier Management",
     openapi_url=f"{settings.API_V1_STR}/openapi.json",
     docs_url=f"{settings.API_V1_STR}/docs",
     redoc_url=f"{settings.API_V1_STR}/redoc",

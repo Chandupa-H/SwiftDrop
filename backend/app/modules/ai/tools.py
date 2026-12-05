@@ -178,7 +178,7 @@ async def track_parcel_tool(tracking_number: str, session: Optional[AsyncSession
             "delivery_address": "Western Province Hub",
             "delivery_city": "Colombo",
             "weight_kg": 1.5,
-            "courier_name": "NexDrop Express Fleet",
+            "courier_name": "SwiftDrop Express Fleet",
             "estimated_delivery": "Within 24 hours",
             "current_location": "En route between transit hubs",
             "timeline": [

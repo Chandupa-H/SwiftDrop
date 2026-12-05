@@ -6,9 +6,9 @@ export function BrandLogo({ className }: { className?: string }) {
     <Link
       href="/"
       className={`dashboard-brand focus:outline-none ${className ?? ""}`}
-      aria-label="NexDrop Home"
+      aria-label="SwiftDrop Home"
     >
-      <span className="sr-only">NexDrop</span>
+      <span className="sr-only">SwiftDrop</span>
       <div aria-hidden="true">
         <NexDropLogo variant="dark" size="sm" />
       </div>

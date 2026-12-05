@@ -143,7 +143,7 @@ export function LoginView() {
           <Link
             href="/"
             className="transition-transform duration-200 hover:scale-[1.02] focus:outline-none rounded-lg"
-            aria-label="NexDrop Home"
+            aria-label="SwiftDrop Home"
           >
             <NexDropLogo variant={isDark ? "dark" : "default"} size="md" />
           </Link>
@@ -230,7 +230,7 @@ export function LoginView() {
                   : "text-[#1e3b2e] drop-shadow-[0_1px_1px_rgba(255,255,255,0.9)]"
               }`}
             >
-              After your first sign-in, NexDrop keeps working offline. Your work syncs when the connection returns.
+              After your first sign-in, SwiftDrop keeps working offline. Your work syncs when the connection returns.
             </p>
           </div>
         </div>
@@ -243,7 +243,7 @@ export function LoginView() {
               : "text-[#1e3b2e] drop-shadow-[0_1px_1px_rgba(255,255,255,0.8)]"
           }`}
         >
-          <span>&copy; 2026 NexDrop Logistics Inc. • All rights reserved.</span>
+          <span>&copy; 2026 SwiftDrop Logistics Inc. • All rights reserved.</span>
         </footer>
       </main>
     </div>

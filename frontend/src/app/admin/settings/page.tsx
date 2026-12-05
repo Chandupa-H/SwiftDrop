@@ -226,7 +226,7 @@ export default function AdminSettingsPage() {
           <div className="p-4 rounded-xl bg-[#f2f7f3] space-y-2 text-xs">
             <div className="flex justify-between py-1 border-b border-[#e5eee8]">
               <span className="text-[#5b7266]">Platform Release</span>
-              <span className="font-semibold text-[#0f2a1d]">NexDrop v2.4.0 (Enterprise)</span>
+              <span className="font-semibold text-[#0f2a1d]">SwiftDrop v2.4.0 (Enterprise)</span>
             </div>
             <div className="flex justify-between py-1 border-b border-[#e5eee8]">
               <span className="text-[#5b7266]">Environment</span>

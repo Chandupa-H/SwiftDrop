@@ -244,7 +244,7 @@ function StepReview() {
       {/* Terms & Privacy agreement alert: no ⚠ hazard icon, popup modal triggers on click */}
       <Alert variant="warning" hideIcon>
         <p className="text-xs text-[#4B5563] leading-relaxed">
-          By submitting, you agree to NexDrop&apos;s{" "}
+          By submitting, you agree to SwiftDrop&apos;s{" "}
           <button
             type="button"
             onClick={() => openLegalModal("terms")}
@@ -634,7 +634,7 @@ export default function MerchantRegisterPage() {
             Merchant Registration
           </h1>
           <p className="text-sm text-[#64748B]">
-            Sign in to your NexDrop account to register as a verified merchant.
+            Sign in to your SwiftDrop account to register as a verified merchant.
           </p>
         </div>
 
@@ -648,7 +648,7 @@ export default function MerchantRegisterPage() {
               Sign In Required to Register
             </h2>
             <p className="text-sm text-[#64748B] max-w-md mx-auto leading-relaxed">
-              Merchant registration is linked directly to your user account. Please log in or create an account first to register your business on NexDrop.
+              Merchant registration is linked directly to your user account. Please log in or create an account first to register your business on SwiftDrop.
             </p>
           </div>
 
@@ -708,7 +708,7 @@ export default function MerchantRegisterPage() {
             Merchant Registration
           </h1>
           <p className="text-sm text-[#64748B]">
-            Join NexDrop to manage deliveries and grow your business.
+            Join SwiftDrop to manage deliveries and grow your business.
           </p>
         </div>
 

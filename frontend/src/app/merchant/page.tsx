@@ -66,7 +66,7 @@ export default function MerchantPage() {
           {/* Header */}
           <div className="text-center space-y-2">
             <h1 className="text-3xl font-extrabold text-[#064E3B] tracking-tight">
-              NexDrop Merchant Portal
+              SwiftDrop Merchant Portal
             </h1>
             <p className="text-sm text-[#64748B] max-w-md mx-auto">
               Shipment creation, automated courier dispatching, and high-volume delivery management.

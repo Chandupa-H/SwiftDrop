@@ -335,7 +335,7 @@ function ApplicationStatusContent() {
         </p>
         <p className="text-sm text-[#64748B]">
           <Link href="/" className="text-xs text-[#64748B] hover:text-[#064E3B] transition-colors">
-            ← Back to NexDrop home
+            ← Back to SwiftDrop home
           </Link>
         </p>
       </div>

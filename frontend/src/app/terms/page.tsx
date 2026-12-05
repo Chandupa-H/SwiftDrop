@@ -4,8 +4,8 @@ import { TermsOfServiceContent } from "@/components/legal/legal-content";
 import { Button } from "@/components/ui/button";
 
 export const metadata: Metadata = {
-  title: "Terms of Service — NexDrop",
-  description: "Terms of Service and Merchant Delivery Agreement for NexDrop platform.",
+  title: "Terms of Service — SwiftDrop",
+  description: "Terms of Service and Merchant Delivery Agreement for SwiftDrop platform.",
 };
 
 export default function TermsPage() {
@@ -13,7 +13,7 @@ export default function TermsPage() {
     <div className="min-h-screen bg-[#F1F5F1] flex flex-col">
       {/* Header */}
       <header className="bg-white border-b border-[#E5E7EB] h-16 flex items-center px-6 flex-shrink-0">
-        <Link href="/" className="flex items-center gap-2.5 group" aria-label="NexDrop home">
+        <Link href="/" className="flex items-center gap-2.5 group" aria-label="SwiftDrop home">
           <div className="h-8 w-8 rounded-lg bg-[#064E3B] flex items-center justify-center flex-shrink-0">
             <svg viewBox="0 0 24 24" fill="none" className="h-5 w-5 text-[#A3E635]" stroke="currentColor" strokeWidth={2.5}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
@@ -62,7 +62,7 @@ export default function TermsPage() {
       {/* Footer */}
       <footer className="border-t border-[#E5E7EB] bg-white py-4 px-6">
         <p className="text-center text-xs text-[#64748B]">
-          © {new Date().getFullYear()} NexDrop. All rights reserved. &nbsp;·&nbsp;
+          © {new Date().getFullYear()} SwiftDrop. All rights reserved. &nbsp;·&nbsp;
           <Link href="/privacy" className="hover:text-[#064E3B] transition-colors">Privacy</Link>
           &nbsp;·&nbsp;
           <Link href="/terms" className="hover:text-[#064E3B] transition-colors font-semibold">Terms</Link>

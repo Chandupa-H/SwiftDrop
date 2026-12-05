@@ -3,7 +3,7 @@ import { UnassignedParcelsData } from "@/features/dispatcher";
 import UnassignedParcelsLoading from "./loading";
 
 export const metadata = {
-  title: "Unassigned Parcels — Dispatcher | NexDrop",
+  title: "Unassigned Parcels — Dispatcher | SwiftDrop",
   description: "Search, filter, and inspect unassigned parcels awaiting courier dispatch.",
 };
 

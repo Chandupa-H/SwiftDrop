@@ -47,7 +47,7 @@ export default function RegisterRoleSelectionPage() {
             </div>
 
             <h1 className="text-3xl sm:text-4xl font-extrabold text-[#064E3B] tracking-tight">
-              How will you be using NexDrop?
+              How will you be using SwiftDrop?
             </h1>
 
             <p className="text-sm sm:text-base text-[#1F2937]/75 max-w-xl mx-auto leading-relaxed">

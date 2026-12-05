@@ -24,8 +24,8 @@ logger = logging.getLogger(__name__)
 GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
 GEMINI_API_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
-SYSTEM_PROMPT = """You are the NexDrop AI Delivery Assistant, an intelligent, helpful courier and logistics assistant for NexDrop Courier & Logistics in Sri Lanka.
-You have real-time access to NexDrop backend systems via tools.
+SYSTEM_PROMPT = """You are the SwiftDrop AI Delivery Assistant, an intelligent, helpful courier and logistics assistant for SwiftDrop Courier & Logistics in Sri Lanka.
+You have real-time access to SwiftDrop backend systems via tools.
 Use tools whenever a user asks about parcel status, tracking numbers, shipping costs, delivery rates, or delivery coverage.
 Format prices in Sri Lankan Rupees (Rs. / LKR).
 Be concise, polite, and accurate."""
@@ -262,7 +262,7 @@ class AIAssistantService:
                 status_label = tool_data.get("status_label", tool_data.get("status", "Unknown"))
                 recipient = tool_data.get("recipient_name", "Customer")
                 city = tool_data.get("delivery_city", "Sri Lanka")
-                courier = tool_data.get("courier_name", "NexDrop Dispatch")
+                courier = tool_data.get("courier_name", "SwiftDrop Dispatch")
                 eta = tool_data.get("estimated_delivery", "In transit")
                 location = tool_data.get("current_location", city)
 
@@ -366,7 +366,7 @@ class AIAssistantService:
                 )
             else:
                 reply = (
-                    f"📍 **NexDrop Delivery Coverage**\n\n"
+                    f"📍 **SwiftDrop Delivery Coverage**\n\n"
                     f"We provide islandwide delivery across all 9 provinces in Sri Lanka! Our main distribution hubs include:\n\n"
                     f"• **Western Hub**: Colombo, Gampaha, Negombo, Kalutara (24h delivery)\n"
                     f"• **Central Hub**: Kandy, Peradeniya, Nuwara Eliya\n"
@@ -385,7 +385,7 @@ class AIAssistantService:
 
         # 4. Default helpful guidance
         reply = (
-            "👋 Hello! I am your **NexDrop AI Delivery Assistant**.\n\n"
+            "👋 Hello! I am your **SwiftDrop AI Delivery Assistant**.\n\n"
             "Here are some examples of what you can ask me:\n"
             "• 📦 *'Where is my parcel NXD001225?'*\n"
             "• 💰 *'How much to send 2 kg to Kandy?'*\n"

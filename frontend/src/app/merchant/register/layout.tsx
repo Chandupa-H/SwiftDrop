@@ -3,9 +3,9 @@ import { Navbar } from "@/components/shared/navbar";
 import { Footer } from "@/components/shared/footer";
 
 export const metadata: Metadata = {
-  title: "Merchant Registration — NexDrop",
+  title: "Merchant Registration — SwiftDrop",
   description:
-    "Register your business on NexDrop to access our merchant delivery API, create shipments, and track parcels in real time.",
+    "Register your business on SwiftDrop to access our merchant delivery API, create shipments, and track parcels in real time.",
 };
 
 export default function MerchantRegisterLayout({

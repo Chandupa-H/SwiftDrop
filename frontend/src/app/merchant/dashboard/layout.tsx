@@ -8,7 +8,7 @@ import {
 import { MerchantAccessGuard } from "@/features/merchants/components/MerchantAccessGuard";
 
 export const metadata = {
-  title: "Merchant Dashboard — NexDrop",
+  title: "Merchant Dashboard — SwiftDrop",
   description: "Merchant delivery management portal: parcel dispatch, automated webhooks, and REST API access.",
 };
 

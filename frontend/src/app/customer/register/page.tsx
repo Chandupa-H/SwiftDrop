@@ -190,7 +190,7 @@ export default function CustomerRegisterPage() {
           </div>
           <h2 className="text-2xl font-extrabold text-[#064E3B]">Registration Complete!</h2>
           <p className="text-sm text-[#1F2937]/75">
-            Your customer account has been configured. Redirecting you to your NexDrop shipping portal...
+            Your customer account has been configured. Redirecting you to your SwiftDrop shipping portal...
           </p>
           <div className="pt-2">
             <RefreshCw className="h-5 w-5 animate-spin mx-auto text-[#16A34A]" />

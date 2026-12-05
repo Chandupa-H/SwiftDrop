@@ -508,7 +508,7 @@ export function CreateOrderTab({ onOrderCreated, onCancel }: CreateOrderTabProps
                   </p>
                 ) : (
                   <p className="text-[10px] text-gray-400 mt-1">
-                    NexDrop couriers collect this cash amount upon doorstep delivery.
+                    SwiftDrop couriers collect this cash amount upon doorstep delivery.
                   </p>
                 )}
               </div>

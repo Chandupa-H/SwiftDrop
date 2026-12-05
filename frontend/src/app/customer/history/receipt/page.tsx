@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import { CustomerReceiptRoute } from "@/features/customers/components/CustomerReceiptView";
 
 export const metadata = {
-  title: "Shipment Receipt - NexDrop Customer",
+  title: "Shipment Receipt - SwiftDrop Customer",
   description: "View and print a shipment summary. This is not proof of payment.",
 };
 

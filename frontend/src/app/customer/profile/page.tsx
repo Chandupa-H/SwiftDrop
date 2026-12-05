@@ -5,8 +5,8 @@ import { CustomerProfileView } from "@/features/customers/components/CustomerPro
 import { Skeleton } from "@/components/ui/skeleton";
 
 export const metadata = {
-  title: "Customer Profile - NexDrop",
-  description: "View and manage your NexDrop customer profile and address preferences.",
+  title: "Customer Profile - SwiftDrop",
+  description: "View and manage your SwiftDrop customer profile and address preferences.",
 };
 
 async function ProfileContent() {

@@ -6,7 +6,7 @@ import { mapCustomerProfile } from "@/features/customers/api/customer.mappers";
 import { mapDtoToSavedAddress, type SavedAddress } from "@/features/customers/hooks/useSavedAddresses";
 
 export const metadata = {
-  title: "Book Delivery - NexDrop Customer",
+  title: "Book Delivery - SwiftDrop Customer",
   description: "Schedule a new courier pickup and delivery across Sri Lanka with instant rate previews.",
 };
 

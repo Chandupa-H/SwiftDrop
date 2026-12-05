@@ -332,7 +332,7 @@ console.log('Shipment Created:', data.tracking_number);`;
                   Automated Parcel Creation Code Examples
                 </h4>
                 <p className="text-xs text-gray-500">
-                  Integrate with NexDrop backend in minutes using standard HTTP REST.
+                  Integrate with SwiftDrop backend in minutes using standard HTTP REST.
                 </p>
               </div>
 

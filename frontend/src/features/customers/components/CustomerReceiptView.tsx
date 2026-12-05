@@ -230,7 +230,7 @@ export function CustomerReceiptView({
             <div className="flex flex-wrap items-end justify-between gap-2 border-t border-border/60 pt-3">
               <div>
                 <h2 className="text-lg font-bold text-foreground">Shipment receipt</h2>
-                <p className="text-sm text-muted-foreground">NexDrop Logistics (Pvt) Ltd - Express Courier Network</p>
+                <p className="text-sm text-muted-foreground">SwiftDrop Logistics (Pvt) Ltd - Express Courier Network</p>
               </div>
               <div className="text-right">
                 <p className="text-sm font-semibold text-foreground">Tracking number: {parcel.tracking_id}</p>
@@ -336,7 +336,7 @@ export function CustomerReceiptView({
           </section>
           <footer className="mt-auto border-t border-border pt-6 text-sm text-muted-foreground space-y-4" aria-label="Receipt footer">
             <div className="space-y-1">
-              <p className="font-semibold text-foreground">NexDrop Logistics (Pvt) Ltd</p>
+              <p className="font-semibold text-foreground">SwiftDrop Logistics (Pvt) Ltd</p>
               <p>Central Operations: Peliyagoda Hub, Colombo, Sri Lanka</p>
               <p>Hotline: +94 11 234 5678 - Email: support@nexdrop.lk - Web: nexdrop.lk</p>
             </div>
@@ -345,7 +345,7 @@ export function CustomerReceiptView({
                 <p className="font-medium text-foreground">Verified Proof of Delivery</p>
                 <p>Computer-generated document. No physical signature required.</p>
               </div>
-              <p className="font-medium text-emerald-800 dark:text-emerald-400">Thank you for shipping with NexDrop!</p>
+              <p className="font-medium text-emerald-800 dark:text-emerald-400">Thank you for shipping with SwiftDrop!</p>
             </div>
           </footer>
         </article>

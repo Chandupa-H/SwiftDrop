@@ -3,7 +3,7 @@ import "./globals.css";
 import { DeliveryAssistantWidget } from "@/components/chat/delivery-assistant-widget";
 
 export const metadata: Metadata = {
-  title: "NexDrop — Parcel Delivery & Courier Management Platform",
+  title: "SwiftDrop — Parcel Delivery & Courier Management Platform",
   description: "Enterprise parcel delivery, courier fleet tracking, and real-time dispatch logistics platform.",
   icons: {
     icon: "/favicon.ico",

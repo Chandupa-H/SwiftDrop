@@ -200,7 +200,7 @@ export default function AdminProfilePage() {
                   </div>
                   <div className="p-2.5 rounded-lg border border-[#e5eee8] bg-[#f9fbf9] flex items-center justify-between text-xs">
                     <div>
-                      <p className="font-semibold text-[#0f2a1d]">NexDrop Admin Mobile (iOS)</p>
+                      <p className="font-semibold text-[#0f2a1d]">SwiftDrop Admin Mobile (iOS)</p>
                       <p className="text-[#5b7266]">Active 3 hours ago</p>
                     </div>
                     <button className="text-red-600 hover:underline font-medium">Revoke</button>

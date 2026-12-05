@@ -644,7 +644,7 @@ export function BookDeliveryForm({
               Pickup Scheduled!
             </h2>
             <p className="text-sm text-[var(--dashboard-muted)] mt-1">
-              Your courier pickup has been registered with NexDrop Dispatch. A courier will be assigned shortly.
+              Your courier pickup has been registered with SwiftDrop Dispatch. A courier will be assigned shortly.
             </p>
           </div>
 

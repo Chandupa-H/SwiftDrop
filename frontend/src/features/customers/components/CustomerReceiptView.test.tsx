@@ -53,10 +53,10 @@ describe("customer shipment receipts", () => {
     expect(article).toHaveTextContent("Test destination, Test city");
     expect(article).toHaveTextContent("Delivery fee");
     expect(article).toHaveTextContent("Rs. 400.00");
-    expect(article).toHaveTextContent("NexDrop");
+    expect(article).toHaveTextContent("SwiftDrop");
     expect(article).toHaveTextContent("Official Delivery Receipt");
     expect(article).toHaveTextContent("Verified Proof of Delivery");
-    expect(article).toHaveTextContent("Thank you for shipping with NexDrop!");
+    expect(article).toHaveTextContent("Thank you for shipping with SwiftDrop!");
     expect(article).not.toHaveTextContent("not proof of payment");
     expect(article).not.toHaveTextContent("Transaction ID");
     expect(article).not.toHaveTextContent("Receipt number");

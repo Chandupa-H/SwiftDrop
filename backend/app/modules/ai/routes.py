@@ -24,7 +24,7 @@ async def chat_with_assistant(
     service: AIAssistantService = Depends(get_ai_service),
 ) -> ChatResponse:
     """
-    Chat with the NexDrop AI Delivery Assistant.
+    Chat with the SwiftDrop AI Delivery Assistant.
     Can answer queries like 'Where is my parcel NXD001225?' or 'How much to send 2 kg to Kandy?'
     by calling backend logistics APIs.
     """
