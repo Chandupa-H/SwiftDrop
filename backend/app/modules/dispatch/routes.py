@@ -24,6 +24,8 @@ from app.modules.dispatch.schemas import (
     ActiveDeliveryItem,
     ActiveDeliveryListResponse,
     ActiveDeliveryStatusUpdateRequest,
+    DispatcherLiveTrackingItem,
+    DispatcherLiveTrackingResponse,
 )
 from app.modules.dispatch.repository import DispatchRepository
 from app.modules.dispatch.service import DispatchService
@@ -217,6 +219,48 @@ async def active_deliveries_ws(websocket: WebSocket):
                 await websocket.send_text("pong")
     except WebSocketDisconnect:
         ws_manager.disconnect(websocket, "deliveries")
+
+
+@router.get("/live-tracking", response_model=DispatcherLiveTrackingResponse)
+async def get_live_tracking_deliveries(
+    search: Optional[str] = None,
+    status: Optional[str] = None,
+    courier_id: Optional[int] = None,
+    service: DispatchService = Depends(get_dispatch_service),
+) -> DispatcherLiveTrackingResponse:
+    """
+    Dispatcher Live Tracking:
+    List active assigned deliveries with live courier GPS coordinates
+    (from courier_locations) and pickup/drop-off map pins.
+    """
+    items, live_gps_count = await service.get_live_tracking_deliveries(
+        search=search,
+        status=status,
+        courier_id=courier_id,
+    )
+    return DispatcherLiveTrackingResponse(
+        items=[DispatcherLiveTrackingItem.model_validate(item) for item in items],
+        total=len(items),
+        live_gps_count=live_gps_count,
+    )
+
+
+@router.websocket("/ws/live-tracking/{courier_id}")
+async def dispatcher_live_tracking_ws(websocket: WebSocket, courier_id: int):
+    """
+    WebSocket endpoint for Dispatcher Live Tracking.
+    Subscribes directly to the existing courier-location:{courier_id} channel
+    published by the courier module whenever a courier sends GPS updates.
+    """
+    channel = f"courier-location:{courier_id}"
+    await ws_manager.connect(websocket, channel)
+    try:
+        while True:
+            data = await websocket.receive_text()
+            if data == "ping":
+                await websocket.send_text("pong")
+    except WebSocketDisconnect:
+        ws_manager.disconnect(websocket, channel)
 
 
 

@@ -104,7 +104,7 @@ export function DashboardView({
             <button
               onClick={() => refreshStats()}
               disabled={isRefreshing}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[var(--dashboard-border)] bg-[var(--dashboard-surface)] hover:bg-[var(--dashboard-surface-hover)] text-[var(--dashboard-text)] transition-colors disabled:opacity-50 focus:outline-none"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#e5eee8] bg-[var(--dashboard-surface)] hover:bg-[var(--dashboard-surface-hover)] text-[var(--dashboard-text)] transition-colors disabled:opacity-50 focus:outline-none"
               title="Refresh dashboard statistics"
               aria-label="Refresh dashboard data"
             >
@@ -168,7 +168,7 @@ export function DashboardView({
             subtitle="Current operational queue status across delivery phases"
           >
             <div className="space-y-4">
-              <div className="flex items-center justify-between p-3 rounded-lg bg-[var(--dashboard-surface)] border border-[var(--dashboard-border)]">
+              <div className="flex items-center justify-between p-3 rounded-lg bg-[var(--dashboard-surface)] border border-[#e5eee8]">
                 <div className="flex items-center gap-3">
                   <div className="w-2.5 h-2.5 rounded-full bg-[var(--dashboard-chart-info)]" />
                   <div>
@@ -187,7 +187,7 @@ export function DashboardView({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between p-3 rounded-lg bg-[var(--dashboard-surface)] border border-[var(--dashboard-border)]">
+              <div className="flex items-center justify-between p-3 rounded-lg bg-[var(--dashboard-surface)] border border-[#e5eee8]">
                 <div className="flex items-center gap-3">
                   <div className="w-2.5 h-2.5 rounded-full bg-[var(--dashboard-chart-warning)]" />
                   <div>
@@ -206,7 +206,7 @@ export function DashboardView({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between p-3 rounded-lg bg-[var(--dashboard-surface)] border border-[var(--dashboard-border)]">
+              <div className="flex items-center justify-between p-3 rounded-lg bg-[var(--dashboard-surface)] border border-[#e5eee8]">
                 <div className="flex items-center gap-3">
                   <div className="w-2.5 h-2.5 rounded-full bg-[var(--dashboard-chart-success)]" />
                   <div>
@@ -225,7 +225,7 @@ export function DashboardView({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between p-3 rounded-lg bg-[var(--dashboard-surface)] border border-[var(--dashboard-border)]">
+              <div className="flex items-center justify-between p-3 rounded-lg bg-[var(--dashboard-surface)] border border-[#e5eee8]">
                 <div className="flex items-center gap-3">
                   <div className="w-2.5 h-2.5 rounded-full bg-[var(--dashboard-chart-danger)]" />
                   <div>

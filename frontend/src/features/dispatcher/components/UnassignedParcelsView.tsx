@@ -129,7 +129,7 @@ export function UnassignedParcelsView({ initialData }: UnassignedParcelsViewProp
             size="sm"
             onClick={() => fetchParcels(debouncedSearch, selectedCity, limit, offset)}
             disabled={loading}
-            className="flex items-center gap-1.5 text-xs text-[var(--dashboard-muted)] hover:text-[var(--dashboard-text)] border-[var(--dashboard-border)]"
+            className="flex items-center gap-1.5 text-xs text-[var(--dashboard-muted)] hover:text-[var(--dashboard-text)] border-[#e5eee8]"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
             Refresh
@@ -147,7 +147,7 @@ export function UnassignedParcelsView({ initialData }: UnassignedParcelsViewProp
                 placeholder="Search by tracking #, recipient, city, address, phone..."
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
-                className="pl-9 pr-8 bg-[var(--dashboard-surface)] border-[var(--dashboard-border)] text-[var(--dashboard-text)] placeholder:text-[var(--dashboard-muted)] text-sm rounded-lg"
+                className="pl-9 pr-8 bg-[var(--dashboard-surface)] border-[#e5eee8] text-[var(--dashboard-text)] placeholder:text-[var(--dashboard-muted)] text-sm rounded-lg"
               />
               {searchInput && (
                 <button
@@ -168,7 +168,7 @@ export function UnassignedParcelsView({ initialData }: UnassignedParcelsViewProp
                 <select
                   value={selectedCity}
                   onChange={(e) => handleCityChange(e.target.value)}
-                  className="w-full h-11 px-3 py-2 text-sm rounded-lg border border-[var(--dashboard-border)] bg-[var(--dashboard-surface)] text-[var(--dashboard-text)] focus:outline-none focus:ring-2 focus:ring-[var(--dashboard-accent)] transition-colors"
+                  className="w-full h-11 px-3 py-2 text-sm rounded-lg border border-[#e5eee8] bg-[var(--dashboard-surface)] text-[var(--dashboard-text)] focus:outline-none focus:ring-2 focus:ring-[var(--dashboard-accent)] transition-colors"
                 >
                   <option value="all">All Cities</option>
                   {data.cities.map((city) => (
@@ -199,7 +199,7 @@ export function UnassignedParcelsView({ initialData }: UnassignedParcelsViewProp
 
         {/* Parcels Table / Empty State */}
         {data.items.length === 0 ? (
-          <div className="border border-dashed border-[var(--dashboard-border)] rounded-xl my-4">
+          <div className="border border-dashed border-[#e5eee8] rounded-xl my-4">
             <EmptyState
               icon="package"
               title={searchInput || selectedCity !== "all" ? "No matching parcels" : "No unassigned parcels"}
@@ -218,10 +218,10 @@ export function UnassignedParcelsView({ initialData }: UnassignedParcelsViewProp
             />
           </div>
         ) : (
-          <div className="rounded-xl border border-[var(--dashboard-border)] overflow-hidden bg-[var(--dashboard-surface)]">
+          <div className="rounded-xl border border-[#e5eee8] overflow-hidden bg-[var(--dashboard-surface)]">
             <Table>
-              <TableHeader className="bg-[var(--dashboard-surface-subtle)] border-b border-[var(--dashboard-border)]">
-                <TableRow className="border-[var(--dashboard-border)]">
+              <TableHeader className="bg-[var(--dashboard-surface-subtle)] border-b border-[#e5eee8]">
+                <TableRow className="border-[#e5eee8]">
                   <TableHead className="font-semibold text-xs uppercase tracking-wider text-[var(--dashboard-muted)]">
                     Tracking #
                   </TableHead>
@@ -246,7 +246,7 @@ export function UnassignedParcelsView({ initialData }: UnassignedParcelsViewProp
                 {data.items.map((parcel: UnassignedParcelItemViewModel) => (
                   <TableRow
                     key={parcel.id}
-                    className="border-b border-[var(--dashboard-border)] hover:bg-[var(--dashboard-surface-subtle)] transition-colors"
+                    className="border-b border-[#e5eee8] hover:bg-[var(--dashboard-surface-subtle)] transition-colors"
                   >
                     {/* Tracking Number */}
                     <TableCell className="font-mono text-xs font-medium text-[var(--dashboard-text)]">
@@ -306,7 +306,7 @@ export function UnassignedParcelsView({ initialData }: UnassignedParcelsViewProp
                         variant="outline"
                         size="sm"
                         onClick={() => setSelectedParcelId(parcel.id)}
-                        className="h-8 px-2.5 text-xs border-[var(--dashboard-border)] hover:bg-[var(--dashboard-surface-subtle)] text-[var(--dashboard-text)] inline-flex items-center gap-1.5"
+                        className="h-8 px-2.5 text-xs border-[#e5eee8] hover:bg-[var(--dashboard-surface-subtle)] text-[var(--dashboard-text)] inline-flex items-center gap-1.5"
                       >
                         <Eye className="w-3.5 h-3.5 text-[var(--dashboard-accent)]" />
                         <span>View</span>
@@ -321,7 +321,7 @@ export function UnassignedParcelsView({ initialData }: UnassignedParcelsViewProp
 
         {/* Pagination & Counter Bar */}
         {total > 0 && (
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-4 border-t border-[var(--dashboard-border)] mt-4">
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-4 border-t border-[#e5eee8] mt-4">
             {/* Range info */}
             <div className="text-xs text-[var(--dashboard-muted)]">
               Showing <span className="font-semibold text-[var(--dashboard-text)]">{startItem}</span> to{" "}
@@ -340,7 +340,7 @@ export function UnassignedParcelsView({ initialData }: UnassignedParcelsViewProp
                     setLimit(Number(e.target.value));
                     setOffset(0);
                   }}
-                  className="h-8 px-2 rounded-md border border-[var(--dashboard-border)] bg-[var(--dashboard-surface)] text-[var(--dashboard-text)] text-xs focus:outline-none"
+                  className="h-8 px-2 rounded-md border border-[#e5eee8] bg-[var(--dashboard-surface)] text-[var(--dashboard-text)] text-xs focus:outline-none"
                 >
                   <option value={10}>10</option>
                   <option value={25}>25</option>
@@ -355,7 +355,7 @@ export function UnassignedParcelsView({ initialData }: UnassignedParcelsViewProp
                   size="sm"
                   onClick={() => setOffset(Math.max(0, offset - limit))}
                   disabled={offset === 0 || loading}
-                  className="h-8 w-8 p-0 border-[var(--dashboard-border)]"
+                  className="h-8 w-8 p-0 border-[#e5eee8]"
                   aria-label="Previous page"
                 >
                   <ChevronLeft className="w-4 h-4" />
@@ -368,7 +368,7 @@ export function UnassignedParcelsView({ initialData }: UnassignedParcelsViewProp
                   size="sm"
                   onClick={() => setOffset(offset + limit)}
                   disabled={offset + limit >= total || loading}
-                  className="h-8 w-8 p-0 border-[var(--dashboard-border)]"
+                  className="h-8 w-8 p-0 border-[#e5eee8]"
                   aria-label="Next page"
                 >
                   <ChevronRight className="w-4 h-4" />

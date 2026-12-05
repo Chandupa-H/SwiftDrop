@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.modules.webhooks.service import change_status
 from app.modules.dispatch.models import DispatchAssignment, DispatchStatus
 from app.modules.parcels.models import Parcel, ParcelStatus, CurrentLocationType, DeliveryMethod
-from app.modules.couriers.models import Courier
+from app.modules.couriers.models import Courier, CourierLocation
 from app.modules.warehouses.models import Warehouse
 from app.modules.users.models import User
 
@@ -670,4 +670,133 @@ class DispatchRepository:
             "notes": notes,
             "updated_at": parcel.updated_at.isoformat() if parcel.updated_at else datetime.now(timezone.utc).isoformat(),
         }
+
+    async def get_live_tracking_deliveries(
+        self,
+        search: Optional[str] = None,
+        status: Optional[str] = None,
+        courier_id: Optional[int] = None,
+    ) -> Tuple[List[Dict[str, Any]], int]:
+        """
+        Live GPS Tracking Query for Dispatchers:
+        Returns active assigned deliveries joined with CourierLocation (live GPS telemetry)
+        and parcel pickup/drop-off coordinates.
+        """
+        if not self.session:
+            return [], 0
+
+        trackable_statuses = [
+            ParcelStatus.PENDING,
+            ParcelStatus.PICKED_UP,
+            ParcelStatus.IN_TRANSIT,
+            ParcelStatus.OUT_FOR_DELIVERY,
+        ]
+
+        try:
+            query = (
+                select(Parcel, DispatchAssignment, Courier, User, CourierLocation)
+                .join(
+                    DispatchAssignment,
+                    and_(
+                        DispatchAssignment.parcel_id == Parcel.id,
+                        DispatchAssignment.status.in_([DispatchStatus.ASSIGNED, DispatchStatus.ACCEPTED]),
+                    ),
+                )
+                .join(Courier, DispatchAssignment.courier_id == Courier.id)
+                .outerjoin(User, Courier.user_id == User.id)
+                .outerjoin(CourierLocation, CourierLocation.courier_id == Courier.id)
+                .where(Parcel.status.in_(trackable_statuses))
+            )
+
+            if status and status.strip() and status.lower() != "all":
+                st = status.strip().lower()
+                query = query.where(Parcel.status == st)
+
+            if courier_id and courier_id > 0:
+                query = query.where(Courier.id == courier_id)
+
+            if search and search.strip():
+                term = f"%{search.strip()}%"
+                query = query.where(
+                    or_(
+                        Parcel.tracking_number.ilike(term),
+                        Parcel.recipient_name.ilike(term),
+                        Parcel.delivery_city.ilike(term),
+                        Parcel.delivery_address.ilike(term),
+                        User.full_name.ilike(term),
+                    )
+                )
+
+            query = query.order_by(Parcel.updated_at.desc())
+            rows = (await self.session.execute(query)).all()
+
+            items: List[Dict[str, Any]] = []
+            live_gps_count = 0
+            seen_parcel_ids: set[int] = set()
+
+            for parcel, assignment, courier, user, courier_loc in rows:
+                if parcel.id in seen_parcel_ids:
+                    continue
+                seen_parcel_ids.add(parcel.id)
+
+                pickup = (
+                    {"lat": parcel.pickup_lat, "lng": parcel.pickup_lng}
+                    if parcel.pickup_lat is not None and parcel.pickup_lng is not None
+                    else None
+                )
+                dropoff = (
+                    {"lat": parcel.dropoff_lat, "lng": parcel.dropoff_lng}
+                    if parcel.dropoff_lat is not None and parcel.dropoff_lng is not None
+                    else None
+                )
+
+                loc_payload: Optional[Dict[str, Any]] = None
+                if courier_loc is not None:
+                    loc_payload = {
+                        "courier_id": courier.id,
+                        "lat": courier_loc.lat,
+                        "lng": courier_loc.lng,
+                        "accuracy": courier_loc.accuracy,
+                        "heading": courier_loc.heading,
+                        "speed": courier_loc.speed,
+                        "updated_at": courier_loc.updated_at,
+                    }
+                    live_gps_count += 1
+                elif courier.current_latitude is not None and courier.current_longitude is not None:
+                    loc_payload = {
+                        "courier_id": courier.id,
+                        "lat": courier.current_latitude,
+                        "lng": courier.current_longitude,
+                        "accuracy": None,
+                        "heading": None,
+                        "speed": None,
+                        "updated_at": courier.updated_at,
+                    }
+                    live_gps_count += 1
+
+                items.append(
+                    {
+                        "parcel_id": parcel.id,
+                        "tracking_number": parcel.tracking_number,
+                        "status": parcel.status.value if hasattr(parcel.status, "value") else str(parcel.status),
+                        "recipient_name": parcel.recipient_name,
+                        "recipient_phone": parcel.recipient_phone,
+                        "pickup_address": parcel.pickup_address,
+                        "dropoff_address": parcel.delivery_address,
+                        "delivery_city": parcel.delivery_city,
+                        "pickup": pickup,
+                        "dropoff": dropoff,
+                        "courier_id": courier.id,
+                        "courier_name": user.full_name if user else f"Courier #{courier.id}",
+                        "vehicle_type": courier.vehicle_type,
+                        "license_plate": courier.license_plate,
+                        "courier_location": loc_payload,
+                        "assigned_at": assignment.assigned_at,
+                        "updated_at": parcel.updated_at or datetime.now(timezone.utc),
+                    }
+                )
+
+            return items, live_gps_count
+        except Exception:
+            return [], 0
 

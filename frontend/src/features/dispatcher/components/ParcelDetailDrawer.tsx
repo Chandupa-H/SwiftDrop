@@ -73,13 +73,13 @@ export function ParcelDetailDrawer({ parcelId, onClose }: ParcelDetailDrawerProp
 
       {/* Slide-over Panel */}
       <aside
-        className="relative z-10 w-full max-w-lg bg-[var(--dashboard-surface)] border-l border-[var(--dashboard-border)] shadow-2xl flex flex-col h-full animate-in slide-in-from-right duration-200"
+        className="relative z-10 w-full max-w-lg bg-[var(--dashboard-surface)] border-l border-[#e5eee8] shadow-2xl flex flex-col h-full animate-in slide-in-from-right duration-200"
         role="dialog"
         aria-modal="true"
         aria-labelledby="drawer-title"
       >
         {/* Drawer Header */}
-        <div className="flex items-center justify-between p-6 border-b border-[var(--dashboard-border)] bg-[var(--dashboard-surface)]">
+        <div className="flex items-center justify-between p-6 border-b border-[#e5eee8] bg-[var(--dashboard-surface)]">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-[var(--dashboard-primary)]/10 text-[var(--dashboard-primary)] flex items-center justify-center">
               <Package className="w-5 h-5" />
@@ -98,7 +98,7 @@ export function ParcelDetailDrawer({ parcelId, onClose }: ParcelDetailDrawerProp
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-lg text-[var(--dashboard-muted)] hover:text-[var(--dashboard-text)] hover:bg-[var(--dashboard-border)]/50 transition-colors"
+            className="p-2 rounded-lg text-[var(--dashboard-muted)] hover:text-[var(--dashboard-text)] hover:bg-[var(--dashboard-hairline)]/50 transition-colors"
             aria-label="Close details"
           >
             <X className="w-5 h-5" />
@@ -145,7 +145,7 @@ export function ParcelDetailDrawer({ parcelId, onClose }: ParcelDetailDrawerProp
                 <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--dashboard-muted)]">
                   Recipient Information
                 </h3>
-                <div className="p-4 rounded-xl bg-[var(--dashboard-surface)] border border-[var(--dashboard-border)] space-y-3">
+                <div className="p-4 rounded-xl bg-[var(--dashboard-surface)] border border-[#e5eee8] space-y-3">
                   <div className="flex items-start gap-3">
                     <User className="w-4 h-4 text-[var(--dashboard-muted)] shrink-0 mt-0.5" />
                     <div>
@@ -170,7 +170,7 @@ export function ParcelDetailDrawer({ parcelId, onClose }: ParcelDetailDrawerProp
                     <div>
                       <p className="text-xs text-[var(--dashboard-muted)]">Delivery Address</p>
                       <p className="text-sm text-[var(--dashboard-text)]">{parcel.deliveryAddress}</p>
-                      <span className="inline-block mt-1 px-2 py-0.5 text-xs font-medium bg-[var(--dashboard-border)]/50 rounded text-[var(--dashboard-text)]">
+                      <span className="inline-block mt-1 px-2 py-0.5 text-xs font-medium bg-[var(--dashboard-hairline)]/50 rounded text-[var(--dashboard-text)]">
                         {parcel.deliveryCity}
                       </span>
                     </div>
@@ -184,14 +184,14 @@ export function ParcelDetailDrawer({ parcelId, onClose }: ParcelDetailDrawerProp
                   Package Specifications
                 </h3>
                 <div className="grid grid-cols-2 gap-3">
-                  <div className="p-4 rounded-xl bg-[var(--dashboard-surface)] border border-[var(--dashboard-border)] space-y-1">
+                  <div className="p-4 rounded-xl bg-[var(--dashboard-surface)] border border-[#e5eee8] space-y-1">
                     <div className="flex items-center gap-2 text-xs text-[var(--dashboard-muted)]">
                       <Scale className="w-3.5 h-3.5" />
                       <span>Weight</span>
                     </div>
                     <p className="text-base font-bold text-[var(--dashboard-text)]">{parcel.weightKg} kg</p>
                   </div>
-                  <div className="p-4 rounded-xl bg-[var(--dashboard-surface)] border border-[var(--dashboard-border)] space-y-1">
+                  <div className="p-4 rounded-xl bg-[var(--dashboard-surface)] border border-[#e5eee8] space-y-1">
                     <div className="flex items-center gap-2 text-xs text-[var(--dashboard-muted)]">
                       <Box className="w-3.5 h-3.5" />
                       <span>Dimensions</span>
@@ -209,7 +209,7 @@ export function ParcelDetailDrawer({ parcelId, onClose }: ParcelDetailDrawerProp
                   <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--dashboard-muted)]">
                     Special Instructions
                   </h3>
-                  <div className="p-4 rounded-xl bg-[var(--dashboard-surface)] border border-[var(--dashboard-border)] flex items-start gap-3">
+                  <div className="p-4 rounded-xl bg-[var(--dashboard-surface)] border border-[#e5eee8] flex items-start gap-3">
                     <FileText className="w-4 h-4 text-[var(--dashboard-muted)] shrink-0 mt-0.5" />
                     <p className="text-xs text-[var(--dashboard-text)] leading-relaxed">
                       {parcel.specialInstructions}
@@ -223,22 +223,22 @@ export function ParcelDetailDrawer({ parcelId, onClose }: ParcelDetailDrawerProp
                 <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--dashboard-muted)]">
                   Audit Metadata
                 </h3>
-                <div className="p-4 rounded-xl bg-[var(--dashboard-surface)] border border-[var(--dashboard-border)] space-y-2 text-xs text-[var(--dashboard-muted)]">
-                  <div className="flex justify-between py-1 border-b border-[var(--dashboard-border)]/50">
+                <div className="p-4 rounded-xl bg-[var(--dashboard-surface)] border border-[#e5eee8] space-y-2 text-xs text-[var(--dashboard-muted)]">
+                  <div className="flex justify-between py-1 border-b border-[#e5eee8]/50">
                     <span className="flex items-center gap-1.5">
                       <Hash className="w-3.5 h-3.5" />
                       Internal Parcel ID
                     </span>
                     <span className="font-mono text-[var(--dashboard-text)]">{parcel.id}</span>
                   </div>
-                  <div className="flex justify-between py-1 border-b border-[var(--dashboard-border)]/50">
+                  <div className="flex justify-between py-1 border-b border-[#e5eee8]/50">
                     <span className="flex items-center gap-1.5">
                       <Shield className="w-3.5 h-3.5" />
                       Sender Account ID
                     </span>
                     <span className="font-mono text-[var(--dashboard-text)]">{parcel.senderId}</span>
                   </div>
-                  <div className="flex justify-between py-1 border-b border-[var(--dashboard-border)]/50">
+                  <div className="flex justify-between py-1 border-b border-[#e5eee8]/50">
                     <span className="flex items-center gap-1.5">
                       <Calendar className="w-3.5 h-3.5" />
                       Registered At
@@ -259,7 +259,7 @@ export function ParcelDetailDrawer({ parcelId, onClose }: ParcelDetailDrawerProp
         </div>
 
         {/* Drawer Footer */}
-        <div className="p-4 border-t border-[var(--dashboard-border)] bg-[var(--dashboard-surface)] flex justify-end">
+        <div className="p-4 border-t border-[#e5eee8] bg-[var(--dashboard-surface)] flex justify-end">
           <Button variant="outline" size="sm" onClick={onClose}>
             Close
           </Button>

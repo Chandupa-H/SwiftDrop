@@ -8,7 +8,7 @@ export default function DispatcherProfileLoading() {
         <Skeleton className="h-4 w-72" />
       </div>
 
-      <div className="p-6 rounded-2xl border border-[var(--dashboard-border)] bg-[var(--dashboard-surface)] space-y-4">
+      <div className="p-6 rounded-2xl border border-[#e5eee8] bg-[var(--dashboard-surface)] space-y-4">
         <div className="flex items-center gap-4">
           <Skeleton className="w-12 h-12 rounded-full" />
           <div className="space-y-2">

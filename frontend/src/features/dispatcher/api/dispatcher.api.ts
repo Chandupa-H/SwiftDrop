@@ -13,6 +13,7 @@ import type {
   UnassignedParcelDetailDTO,
   DispatchWarehouseDTO,
   WarehouseStoredParcelDTO,
+  DispatcherLiveTrackingResponseDTO,
 } from "./dispatcher.dto";
 
 /**
@@ -140,5 +141,28 @@ export async function handoverFromWarehouse(
   return apiClient.post<DispatchAssignmentDTO>(
     "/dispatch/warehouse/handover",
     payload
+  );
+}
+
+export interface GetLiveTrackingParams {
+  search?: string;
+  status?: string;
+  courier_id?: number;
+}
+
+/**
+ * Fetch active assigned deliveries with live courier GPS coordinates.
+ */
+export async function getLiveTrackingDeliveries(
+  params?: GetLiveTrackingParams
+): Promise<DispatcherLiveTrackingResponseDTO> {
+  const searchParams = new URLSearchParams();
+  if (params?.search) searchParams.set("search", params.search);
+  if (params?.status && params.status !== "all") searchParams.set("status", params.status);
+  if (params?.courier_id) searchParams.set("courier_id", String(params.courier_id));
+
+  const query = searchParams.toString();
+  return apiClient.get<DispatcherLiveTrackingResponseDTO>(
+    `/dispatch/live-tracking${query ? `?${query}` : ""}`
   );
 }

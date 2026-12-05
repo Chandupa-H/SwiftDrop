@@ -39,7 +39,7 @@ export const dispatcherDashboardConfig: DashboardRoleConfig = {
           label: "Live Tracking",
           href: "/dispatcher/tracking",
           icon: "navigation",
-          availability: "planned",
+          availability: "live",
         },
       ],
     },

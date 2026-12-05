@@ -125,3 +125,45 @@ export interface UnassignedParcelDetailDTO {
   created_at: string;
   updated_at: string;
 }
+
+
+export interface LiveTrackingPointDTO {
+  lat: number;
+  lng: number;
+}
+
+export interface LiveTrackingCourierLocationDTO {
+  courier_id: number;
+  lat: number;
+  lng: number;
+  accuracy?: number | null;
+  heading?: number | null;
+  speed?: number | null;
+  updated_at?: string | null;
+}
+
+export interface DispatcherLiveTrackingItemDTO {
+  parcel_id: number;
+  tracking_number: string;
+  status: string;
+  recipient_name: string;
+  recipient_phone: string;
+  pickup_address?: string | null;
+  dropoff_address: string;
+  delivery_city: string;
+  pickup?: LiveTrackingPointDTO | null;
+  dropoff?: LiveTrackingPointDTO | null;
+  courier_id?: number | null;
+  courier_name?: string | null;
+  vehicle_type?: string | null;
+  license_plate?: string | null;
+  courier_location?: LiveTrackingCourierLocationDTO | null;
+  assigned_at?: string | null;
+  updated_at: string;
+}
+
+export interface DispatcherLiveTrackingResponseDTO {
+  items: DispatcherLiveTrackingItemDTO[];
+  total: number;
+  live_gps_count: number;
+}
