@@ -1,5 +1,6 @@
 import { cache } from "react";
 import { connection } from "next/server";
+import { unstable_rethrow } from "next/navigation";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import apiClient from "@/lib/api-client";
 import type { CustomerMeDTO, CustomerAddressDTO } from "./customer.dto";
@@ -137,6 +138,13 @@ export const getCustomerProfile = cache(async (): Promise<CustomerMeDTO> => {
  */
 export const getCustomerAuthHeaders = cache(async (): Promise<HeadersInit | undefined> => {
   try {
+    await connection();
+  } catch (err) {
+    unstable_rethrow(err);
+    // ignore in environments where connection() is unavailable
+  }
+
+  try {
     const serverClient = await createSupabaseServerClient();
     const {
       data: { user },
@@ -149,7 +157,8 @@ export const getCustomerAuthHeaders = cache(async (): Promise<HeadersInit | unde
     if (session?.access_token) {
       return { Authorization: `Bearer ${session.access_token}` };
     }
-  } catch {
+  } catch (err) {
+    unstable_rethrow(err);
     // Outside Next.js request scope (e.g. unit tests) or no active session
   }
   return undefined;
