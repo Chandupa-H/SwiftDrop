@@ -81,3 +81,15 @@ async def test_get_dispatch_history_detail_not_found(async_client: AsyncClient):
     response = await async_client.get("/api/v1/dispatch/history/999999")
     assert response.status_code == 404
 
+
+
+@pytest.mark.asyncio
+async def test_get_live_tracking_deliveries_endpoint(async_client: AsyncClient):
+    response = await async_client.get("/api/v1/dispatch/live-tracking")
+    assert response.status_code == 200
+    data = response.json()
+    assert "items" in data
+    assert "total" in data
+    assert "live_gps_count" in data
+    assert isinstance(data["items"], list)
+    assert data["total"] == len(data["items"])

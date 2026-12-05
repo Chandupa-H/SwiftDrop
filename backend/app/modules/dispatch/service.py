@@ -441,4 +441,17 @@ class DispatchService:
 
         return result
 
+    async def get_live_tracking_deliveries(
+        self,
+        search: Optional[str] = None,
+        status: Optional[str] = None,
+        courier_id: Optional[int] = None,
+    ) -> Tuple[List[Dict[str, Any]], int]:
+        """Fetch active assigned deliveries with live courier GPS coordinates."""
+        return await self.repository.get_live_tracking_deliveries(
+            search=search,
+            status=status,
+            courier_id=courier_id,
+        )
+
 

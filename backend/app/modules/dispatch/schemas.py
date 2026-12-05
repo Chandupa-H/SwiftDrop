@@ -479,3 +479,46 @@ class ActiveDeliveryStatusUpdateRequest(BaseModel):
     notes: Optional[str] = None
 
 
+
+
+class LiveTrackingPoint(BaseModel):
+    lat: float
+    lng: float
+
+
+class LiveTrackingCourierLocation(BaseModel):
+    courier_id: int
+    lat: float
+    lng: float
+    accuracy: Optional[float] = None
+    heading: Optional[float] = None
+    speed: Optional[float] = None
+    updated_at: Optional[datetime] = None
+
+
+class DispatcherLiveTrackingItem(BaseModel):
+    parcel_id: int
+    tracking_number: str
+    status: str
+    recipient_name: str
+    recipient_phone: str
+    pickup_address: Optional[str] = None
+    dropoff_address: str
+    delivery_city: str
+    pickup: Optional[LiveTrackingPoint] = None
+    dropoff: Optional[LiveTrackingPoint] = None
+    courier_id: Optional[int] = None
+    courier_name: Optional[str] = None
+    vehicle_type: Optional[str] = None
+    license_plate: Optional[str] = None
+    courier_location: Optional[LiveTrackingCourierLocation] = None
+    assigned_at: Optional[datetime] = None
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class DispatcherLiveTrackingResponse(BaseModel):
+    items: List[DispatcherLiveTrackingItem]
+    total: int
+    live_gps_count: int

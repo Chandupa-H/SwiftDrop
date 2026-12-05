@@ -25,7 +25,7 @@ async function DispatcherProfileData() {
 
       <SectionCard title="Account Overview" subtitle="Profile metadata registered in the dispatch service">
         <div className="space-y-4">
-          <div className="flex items-center gap-4 p-4 rounded-lg bg-[var(--dashboard-surface)] border border-[var(--dashboard-border)]">
+          <div className="flex items-center gap-4 p-4 rounded-lg bg-[var(--dashboard-surface)] border border-[#e5eee8]">
             <div className="w-12 h-12 rounded-full bg-[var(--dashboard-primary)] flex items-center justify-center text-white font-bold text-lg">
               {profile.fullName.charAt(0)}
             </div>
@@ -36,7 +36,7 @@ async function DispatcherProfileData() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
-            <div className="p-4 rounded-lg bg-[var(--dashboard-surface)] border border-[var(--dashboard-border)] space-y-1">
+            <div className="p-4 rounded-lg bg-[var(--dashboard-surface)] border border-[#e5eee8] space-y-1">
               <div className="flex items-center gap-2 text-xs text-[var(--dashboard-muted)]">
                 <Hash className="w-3.5 h-3.5" />
                 <span>Dispatcher ID</span>
@@ -44,7 +44,7 @@ async function DispatcherProfileData() {
               <p className="text-sm font-semibold text-[var(--dashboard-text)]">{profile.id}</p>
             </div>
 
-            <div className="p-4 rounded-lg bg-[var(--dashboard-surface)] border border-[var(--dashboard-border)] space-y-1">
+            <div className="p-4 rounded-lg bg-[var(--dashboard-surface)] border border-[#e5eee8] space-y-1">
               <div className="flex items-center gap-2 text-xs text-[var(--dashboard-muted)]">
                 <Shield className="w-3.5 h-3.5 text-[var(--dashboard-chart-success)]" />
                 <span>Access Role</span>
