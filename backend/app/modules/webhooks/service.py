@@ -1,6 +1,8 @@
 import asyncio
 import json
 import logging
+import os
+import socket
 import secrets
 import time
 import uuid
@@ -113,6 +115,7 @@ async def queue_event(session, parcel, event, *, failure_reason=None):
     config = await get_config(session, parcel.merchant_id)
     if subscribed(config, event):
         session.add(make_delivery(config, parcel.tracking_number, event, failure_reason=failure_reason))
+        session.info.setdefault("webhook_queued", set()).add((parcel.merchant_id, parcel.tracking_number))
 
 
 async def change_status(session, parcel, status, *, failed=False, failure_reason=None):
@@ -134,6 +137,9 @@ async def attempt(row, config):
         transient = code in (408, 425, 429) or code >= 500
         success = 200 <= code < 300
     except HTTPException as exc:
+        logger.error("Webhook signing failed delivery=%s merchant=%s runtime=%s host=%s reason=%s",
+                     row.delivery_id, row.merchant_id, "vercel" if os.getenv("VERCEL") else "worker",
+                     socket.gethostname(), exc.detail)
         row.status_code = None
         row.status_text = "Signing secret unavailable"
         row.error_message = str(exc.detail)
@@ -149,7 +155,7 @@ async def attempt(row, config):
     return transient
 
 
-async def dispatch_one(session: AsyncSession):
+async def dispatch_one(session: AsyncSession, scope=None):
     now = datetime.now(timezone.utc)
     eligible = [Log.attempt_number == 1]
     for number, delay in enumerate(RETRY_DELAYS, start=2):
@@ -159,9 +165,10 @@ async def dispatch_one(session: AsyncSession):
     blocked = exists().where(earlier.merchant_id == Log.merchant_id,
                              earlier.tracking_number == Log.tracking_number,
                              earlier.delivery_status == "pending", earlier.id < Log.id)
-    row = await session.scalar(select(Log).where(Log.delivery_status == "pending",
-                               or_(*eligible), ~blocked).order_by(Log.id).limit(1)
-                               .with_for_update(skip_locked=True))
+    query = select(Log).where(Log.delivery_status == "pending", or_(*eligible), ~blocked)
+    if scope is not None:
+        query = query.where(Log.merchant_id == scope[0], Log.tracking_number == scope[1])
+    row = await session.scalar(query.order_by(Log.id).limit(1).with_for_update(skip_locked=True))
     if row is None:
         return False
     config = await get_config(session, row.merchant_id)
@@ -181,6 +188,31 @@ async def dispatch_one(session: AsyncSession):
         row.status_code, row.error_message, row.duration_ms = None, None, 0
         row.updated_at = now
     return True
+
+
+async def process_due(limit=1, scope=None):
+    """Bounded, transaction-per-attempt processing for serverless invocations."""
+    factory = get_session_factory()
+    if factory is None:
+        raise HTTPException(503, "Webhook database unavailable.")
+    processed = 0
+    for _ in range(limit):
+        async with factory.begin() as session:
+            sent = await dispatch_one(session, scope=scope)
+        if not sent:
+            break
+        processed += 1
+    return processed
+
+
+async def after_request_commit(session):
+    scopes = session.info.pop("webhook_queued", set())
+    if not scopes or not os.getenv("VERCEL"):
+        return
+    try:
+        await asyncio.wait_for(process_due(scope=next(iter(scopes))), timeout=12)
+    except Exception:
+        logger.exception("Immediate webhook processing failed; queued event remains available")
 
 
 async def worker():
