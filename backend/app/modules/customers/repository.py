@@ -66,6 +66,41 @@ class CustomerRepository:
             "postal_code": customer.postal_code,
         }
 
+    async def get_customer_profile_by_customer_id(self, customer_id: int) -> Optional[Dict[str, Any]]:
+        """Fetch customer profile joined with user record by Customer.id (Parcel.sender_id)."""
+        stmt = (
+            select(Customer, User)
+            .join(User, Customer.user_id == User.id)
+            .where(Customer.id == customer_id)
+        )
+        result = await self.session.execute(stmt)
+        row = result.first()
+        if not row:
+            customer = await self.get_by_id(customer_id)
+            if not customer:
+                return None
+            return {
+                "id": customer.id,
+                "full_name": "Customer",
+                "email": "",
+                "phone": customer.phone,
+                "role": "customer",
+                "default_address": customer.default_address,
+                "city": customer.city,
+                "postal_code": customer.postal_code,
+            }
+        customer, user = row
+        return {
+            "id": customer.id,
+            "full_name": user.full_name,
+            "email": user.email,
+            "phone": customer.phone,
+            "role": user.role.value if hasattr(user.role, "value") else str(user.role),
+            "default_address": customer.default_address,
+            "city": customer.city,
+            "postal_code": customer.postal_code,
+        }
+
     async def delete_customer_profile(self, user_id: int = 1) -> bool:
         """Delete customer profile and associated records from database."""
         stmt = (
@@ -319,8 +354,9 @@ class CustomerRepository:
         limit: int = 50,
         offset: int = 0,
     ) -> Tuple[List[Parcel], int]:
-        stmt = select(Parcel).where(Parcel.sender_id == sender_id)
-        count_stmt = select(func.count(Parcel.id)).where(Parcel.sender_id == sender_id)
+        ownership_filter = and_(Parcel.sender_id == sender_id, Parcel.merchant_id.is_(None))
+        stmt = select(Parcel).where(ownership_filter)
+        count_stmt = select(func.count(Parcel.id)).where(ownership_filter)
 
         if status:
             allowed = [s.strip() for s in status.split(",") if s.strip()]
@@ -377,7 +413,8 @@ class CustomerRepository:
 
     async def get_dashboard_summary(self, sender_id: int = 1) -> Dict[str, Any]:
         """Aggregate totals and weekly breakdown from DB."""
-        stmt = select(Parcel.status, func.count(Parcel.id)).where(Parcel.sender_id == sender_id).group_by(Parcel.status)
+        ownership_filter = and_(Parcel.sender_id == sender_id, Parcel.merchant_id.is_(None))
+        stmt = select(Parcel.status, func.count(Parcel.id)).where(ownership_filter).group_by(Parcel.status)
         result = await self.session.execute(stmt)
         status_counts = dict(result.all())
 
@@ -395,7 +432,7 @@ class CustomerRepository:
         start_date = (now - timedelta(days=6)).replace(hour=0, minute=0, second=0, microsecond=0)
         daily_stmt = (
             select(func.date(Parcel.created_at), func.count(Parcel.id))
-            .where(and_(Parcel.sender_id == sender_id, Parcel.created_at >= start_date))
+            .where(and_(Parcel.sender_id == sender_id, Parcel.merchant_id.is_(None), Parcel.created_at >= start_date))
             .group_by(func.date(Parcel.created_at))
         )
         daily_res = await self.session.execute(daily_stmt)

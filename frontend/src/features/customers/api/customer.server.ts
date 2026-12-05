@@ -1,5 +1,6 @@
 import { cache } from "react";
 import { connection } from "next/server";
+import { unstable_rethrow } from "next/navigation";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import apiClient from "@/lib/api-client";
 import type { CustomerMeDTO, CustomerAddressDTO } from "./customer.dto";
@@ -129,6 +130,38 @@ export const getCustomerProfile = cache(async (): Promise<CustomerMeDTO> => {
     console.warn("[CustomerAPI] Backend unreachable, falling back to mock profile:", err);
   }
   return MOCK_CUSTOMER_ME;
+});
+
+/**
+ * Server-only Authorization header helper for forwarding the authenticated
+ * customer's Supabase JWT from Next.js Server Components & Server Actions.
+ */
+export const getCustomerAuthHeaders = cache(async (): Promise<HeadersInit | undefined> => {
+  try {
+    await connection();
+  } catch (err) {
+    unstable_rethrow(err);
+    // ignore in environments where connection() is unavailable
+  }
+
+  try {
+    const serverClient = await createSupabaseServerClient();
+    const {
+      data: { user },
+    } = await serverClient.auth.getUser();
+    if (!user) return undefined;
+
+    const {
+      data: { session },
+    } = await serverClient.auth.getSession();
+    if (session?.access_token) {
+      return { Authorization: `Bearer ${session.access_token}` };
+    }
+  } catch (err) {
+    unstable_rethrow(err);
+    // Outside Next.js request scope (e.g. unit tests) or no active session
+  }
+  return undefined;
 });
 
 /**

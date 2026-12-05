@@ -1,11 +1,13 @@
 import base64
 import json
+import logging
 import random
 from typing import List, Optional, Dict, Any
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select
+from sqlalchemy import select, func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_optional_db
 from app.modules.users.models import User, UserRole
@@ -34,6 +36,7 @@ from app.modules.customers.service import CustomerService
 
 router = APIRouter(prefix="/customers", tags=["Customers"])
 customer_bearer = HTTPBearer(auto_error=False)
+logger = logging.getLogger(__name__)
 
 
 def _decode_jwt_payload(token: str) -> dict:
@@ -85,8 +88,10 @@ async def get_current_customer_context(
 
     token = credentials.credentials
     claims = _decode_jwt_payload(token)
-    email = claims.get("email")
-    sub = claims.get("sub")
+    raw_email = claims.get("email")
+    email = raw_email.strip().lower() if isinstance(raw_email, str) and raw_email.strip() else None
+    raw_sub = claims.get("sub")
+    sub = str(raw_sub).strip() if raw_sub else None
     meta = claims.get("user_metadata") or {}
     meta_name = meta.get("full_name") or meta.get("name")
     meta_phone = meta.get("phone")
@@ -101,49 +106,62 @@ async def get_current_customer_context(
 
     full_name = meta_name or email_name or "Customer"
     user_key = email or sub
+    lookup_email = email or (f"{sub}@supabase.local" if sub else None)
 
-    if session is not None and email:
-        try:
-            user_res = await session.execute(select(User).where(User.email == email))
-            user = user_res.scalars().first()
-            if not user:
-                user = User(
-                    email=email,
-                    full_name=full_name,
-                    contact_phone=meta_phone,
-                    role=UserRole.CUSTOMER,
-                    hashed_password="",
-                    is_active=True,
+    if session is not None and lookup_email:
+        for attempt in range(2):
+            try:
+                user_res = await session.execute(
+                    select(User).where(func.lower(User.email) == lookup_email)
                 )
-                session.add(user)
-                await session.flush()
+                user = user_res.scalars().first()
+                if not user:
+                    user = User(
+                        email=lookup_email,
+                        full_name=full_name,
+                        contact_phone=meta_phone,
+                        role=UserRole.CUSTOMER,
+                        hashed_password="",
+                        is_active=True,
+                    )
+                    session.add(user)
+                    await session.flush()
 
-            cust_res = await session.execute(select(Customer).where(Customer.user_id == user.id))
-            customer = cust_res.scalars().first()
-            if not customer:
-                customer = Customer(
+                cust_res = await session.execute(
+                    select(Customer).where(Customer.user_id == user.id)
+                )
+                customer = cust_res.scalars().first()
+                if not customer:
+                    customer = Customer(
+                        user_id=user.id,
+                        phone=user.contact_phone or meta_phone or "",
+                        default_address=meta_address or "",
+                        city=meta_city or "",
+                        postal_code=meta_postal or "",
+                    )
+                    session.add(customer)
+                    await session.flush()
+
+                return CustomerContext(
                     user_id=user.id,
-                    phone=user.contact_phone or meta_phone or "",
-                    default_address=meta_address or "",
-                    city=meta_city or "",
-                    postal_code=meta_postal or "",
+                    customer_id=customer.id,
+                    email=email or user.email,
+                    full_name=user.full_name,
+                    phone=customer.phone,
+                    default_address=customer.default_address,
+                    city=customer.city,
+                    postal_code=customer.postal_code,
+                    user_key=user_key,
                 )
-                session.add(customer)
-                await session.flush()
-
-            return CustomerContext(
-                user_id=user.id,
-                customer_id=customer.id,
-                email=user.email,
-                full_name=user.full_name,
-                phone=customer.phone,
-                default_address=customer.default_address,
-                city=customer.city,
-                postal_code=customer.postal_code,
-                user_key=user_key,
-            )
-        except Exception:
-            pass
+            except IntegrityError:
+                await session.rollback()
+                if attempt == 0:
+                    continue
+                logger.warning("IntegrityError resolving customer context for %s", lookup_email)
+            except Exception as exc:
+                await session.rollback()
+                logger.warning("Failed resolving DB customer context for %s: %s", lookup_email, exc)
+                break
 
     return CustomerContext(
         user_id=None,
@@ -156,6 +174,22 @@ async def get_current_customer_context(
         postal_code=meta_postal or "",
         user_key=user_key,
     )
+
+
+def _parcel_belongs_to_context(parcel: dict, ctx: CustomerContext) -> bool:
+    """Check whether an in-memory parcel belongs to the caller's customer context."""
+    user_key = ctx.user_key or (ctx.email.lower() if ctx.email else None)
+    if user_key:
+        p_user_key = parcel.get("user_key")
+        p_sender_email = parcel.get("sender_email")
+        if p_user_key and str(p_user_key).strip().lower() == user_key.strip().lower():
+            return True
+        if ctx.email and p_sender_email and str(p_sender_email).strip().lower() == ctx.email.strip().lower():
+            return True
+        if (p_user_key or p_sender_email) and ctx.customer_id is not None and parcel.get("sender_id") == ctx.customer_id:
+            return True
+        return False
+    return not parcel.get("user_key") and not parcel.get("sender_email")
 
 
 def get_customer_service(
@@ -519,15 +553,7 @@ async def get_customer_dashboard_summary(
             pass
 
     active_statuses = {"picked_up", "in_transit", "out_for_delivery"}
-    user_key = ctx.user_key or (ctx.email.lower() if ctx.email else None)
-    customer_id = ctx.customer_id
-    if user_key:
-        user_parcels = [
-            p for p in _MOCK_CUSTOMER_PARCELS
-            if p.get("user_key") == user_key or (ctx.email and p.get("sender_email") == ctx.email) or (customer_id and p.get("sender_id") == customer_id)
-        ]
-    else:
-        user_parcels = [p for p in _MOCK_CUSTOMER_PARCELS if not p.get("user_key") and not p.get("sender_email")]
+    user_parcels = [p for p in _MOCK_CUSTOMER_PARCELS if _parcel_belongs_to_context(p, ctx)]
 
     active_deliveries = sum(1 for p in user_parcels if p["status"] in active_statuses)
     delivered = sum(1 for p in user_parcels if p["status"] == "delivered")
@@ -600,15 +626,7 @@ async def get_customer_parcels(
         except Exception:
             pass
 
-    user_key = ctx.user_key or (ctx.email.lower() if ctx.email else None)
-    customer_id = ctx.customer_id
-    if user_key:
-        filtered = [
-            p for p in _MOCK_CUSTOMER_PARCELS
-            if p.get("user_key") == user_key or (ctx.email and p.get("sender_email") == ctx.email) or (customer_id and p.get("sender_id") == customer_id)
-        ]
-    else:
-        filtered = [p for p in _MOCK_CUSTOMER_PARCELS if not p.get("user_key") and not p.get("sender_email")]
+    filtered = [p for p in _MOCK_CUSTOMER_PARCELS if _parcel_belongs_to_context(p, ctx)]
 
     if status:
         allowed = [s.strip() for s in status.split(",") if s.strip()]
@@ -758,11 +776,12 @@ def _get_confirmed_delivery_date(parcel_data_or_db, timeline: Optional[List] = N
 @router.get("/customer/parcels/{tracking_id}", response_model=CustomerParcelDetailResponse, tags=["Customer Dashboard"])
 async def get_customer_parcel_detail(
     tracking_id: str,
+    ctx: CustomerContext = Depends(get_current_customer_context),
     service: Optional[CustomerService] = Depends(get_customer_service),
 ) -> CustomerParcelDetailResponse:
     """
     Get full parcel details including unmasked phone, addresses, dimensions, confirmed delivery timestamp and complete timeline.
-    Works seamlessly with live DB, customer registry, and real-time courier updates.
+    Enforces per-customer ownership when authenticated.
     """
     clean_id = tracking_id.strip()
 
@@ -771,17 +790,31 @@ async def get_customer_parcel_detail(
         try:
             parcel_db = await service.get_parcel(clean_id)
             if parcel_db:
+                if ctx.user_key is not None and (
+                    ctx.customer_id is None
+                    or parcel_db.sender_id != ctx.customer_id
+                    or parcel_db.merchant_id is not None
+                ):
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail=f"Parcel with tracking ID {tracking_id} not found",
+                    )
+
                 st = parcel_db.status.value if hasattr(parcel_db.status, "value") else str(parcel_db.status)
                 c_at = parcel_db.created_at or datetime.now(timezone.utc)
                 u_at = parcel_db.updated_at or c_at
                 now_str = c_at.isoformat()
                 eta_str = (c_at + timedelta(days=2)).isoformat() if st != "cancelled" else None
 
-                sender_name = _MOCK_CUSTOMER_ME["full_name"]
-                pickup_addr = getattr(parcel_db, "pickup_address", None) or _MOCK_CUSTOMER_ME["default_address"]
-                pickup_city = _MOCK_CUSTOMER_ME["city"]
+                default_name = (ctx.full_name or "Customer") if ctx.user_key else _MOCK_CUSTOMER_ME["full_name"]
+                default_addr = (ctx.default_address or "") if ctx.user_key else _MOCK_CUSTOMER_ME["default_address"]
+                default_city = (ctx.city or "") if ctx.user_key else _MOCK_CUSTOMER_ME["city"]
+
+                sender_name = default_name
+                pickup_addr = getattr(parcel_db, "pickup_address", None) or default_addr
+                pickup_city = default_city
                 try:
-                    sender_profile = await service.get_profile(user_id=parcel_db.sender_id)
+                    sender_profile = await service.get_profile_by_customer_id(customer_id=parcel_db.sender_id)
                     if sender_profile:
                         if sender_profile.get("full_name"):
                             sender_name = sender_profile["full_name"]
@@ -830,12 +863,20 @@ async def get_customer_parcel_detail(
                     delivery_passcode=getattr(parcel_db, "delivery_passcode", None),
                     delivery_passcode_verified=getattr(parcel_db, "delivery_passcode_verified", False),
                 )
+        except HTTPException:
+            raise
         except Exception:
             pass
 
-    # 2. Check Customer in-memory parcels (case-insensitive)
-    parcel = next((p for p in _MOCK_CUSTOMER_PARCELS if p["tracking_id"].upper() == clean_id.upper()), None)
-    if not parcel and clean_id.upper() == "NXD-CUS-101":
+    # 2. Check Customer in-memory parcels (case-insensitive, scoped to active customer)
+    parcel = next(
+        (
+            p for p in _MOCK_CUSTOMER_PARCELS
+            if p["tracking_id"].upper() == clean_id.upper() and _parcel_belongs_to_context(p, ctx)
+        ),
+        None,
+    )
+    if not parcel and ctx.user_key is None and clean_id.upper() == "NXD-CUS-101":
         parcel = _FIXTURE_NXD_CUS_101
     if parcel:
         tl_events = [
@@ -873,48 +914,49 @@ async def get_customer_parcel_detail(
             timeline=tl_events,
         )
 
-    # 3. Cross-role lookup: check Courier parcels for live real-time status updates
-    try:
-        from app.modules.couriers.routes import _MOCK_PARCELS as _COURIER_MOCK_PARCELS
-        courier_p = next((p for p in _COURIER_MOCK_PARCELS if p["tracking_id"].upper() == clean_id.upper()), None)
-        if courier_p:
-            c_status = courier_p["status"]
-            c_phone = courier_p.get("phone") or "+94770000000"
-            c_events = [
-                CustomerTimelineEvent(
-                    status=e["status"],
-                    label=e.get("label", e["status"].replace("_", " ").title()),
-                    occurred_at=e["occurred_at"],
-                    location=e.get("location"),
+    # 3. Cross-role lookup: check Courier parcels for live real-time status updates (unauthenticated / test flow)
+    if ctx.user_key is None:
+        try:
+            from app.modules.couriers.routes import _MOCK_PARCELS as _COURIER_MOCK_PARCELS
+            courier_p = next((p for p in _COURIER_MOCK_PARCELS if p["tracking_id"].upper() == clean_id.upper()), None)
+            if courier_p:
+                c_status = courier_p["status"]
+                c_phone = courier_p.get("phone") or "+94770000000"
+                c_events = [
+                    CustomerTimelineEvent(
+                        status=e["status"],
+                        label=e.get("label", e["status"].replace("_", " ").title()),
+                        occurred_at=e["occurred_at"],
+                        location=e.get("location"),
+                    )
+                    for e in courier_p.get("timeline", [])
+                ]
+                deliv_at = _get_confirmed_delivery_date(courier_p, c_events)
+                return CustomerParcelDetailResponse(
+                    tracking_id=courier_p["tracking_id"],
+                    recipient_name=courier_p.get("customer_name") or "Recipient",
+                    recipient_phone=c_phone,
+                    recipient_phone_masked=_mask_phone(c_phone),
+                    sender_name=_MOCK_CUSTOMER_ME["full_name"],
+                    delivery_address=courier_p.get("address") or courier_p.get("destination") or "Delivery Address",
+                    delivery_city=courier_p.get("destination") or "Colombo",
+                    pickup_address=_MOCK_CUSTOMER_ME["default_address"],
+                    pickup_city=_MOCK_CUSTOMER_ME["city"],
+                    status=c_status,
+                    created_at=courier_p.get("assigned_at") or datetime.now(timezone.utc).isoformat(),
+                    delivered_at=deliv_at,
+                    eta=courier_p.get("eta"),
+                    fee=450.0,
+                    weight_kg=1.5,
+                    dimensions="25x20x10 cm",
+                    special_instructions=None,
+                    notes=courier_p.get("notes", []),
+                    delivery_passcode=courier_p.get("delivery_passcode", "482915"),
+                    delivery_passcode_verified=c_status == "delivered",
+                    timeline=c_events,
                 )
-                for e in courier_p.get("timeline", [])
-            ]
-            deliv_at = _get_confirmed_delivery_date(courier_p, c_events)
-            return CustomerParcelDetailResponse(
-                tracking_id=courier_p["tracking_id"],
-                recipient_name=courier_p.get("customer_name") or "Recipient",
-                recipient_phone=c_phone,
-                recipient_phone_masked=_mask_phone(c_phone),
-                sender_name=_MOCK_CUSTOMER_ME["full_name"],
-                delivery_address=courier_p.get("address") or courier_p.get("destination") or "Delivery Address",
-                delivery_city=courier_p.get("destination") or "Colombo",
-                pickup_address=_MOCK_CUSTOMER_ME["default_address"],
-                pickup_city=_MOCK_CUSTOMER_ME["city"],
-                status=c_status,
-                created_at=courier_p.get("assigned_at") or datetime.now(timezone.utc).isoformat(),
-                delivered_at=deliv_at,
-                eta=courier_p.get("eta"),
-                fee=450.0,
-                weight_kg=1.5,
-                dimensions="25x20x10 cm",
-                special_instructions=None,
-                notes=courier_p.get("notes", []),
-                delivery_passcode=courier_p.get("delivery_passcode", "482915"),
-                delivery_passcode_verified=c_status == "delivered",
-                timeline=c_events,
-            )
-    except Exception:
-        pass
+        except Exception:
+            pass
 
     raise HTTPException(
         status_code=status.HTTP_404_NOT_FOUND,
@@ -926,6 +968,7 @@ async def get_customer_parcel_detail(
 async def cancel_customer_parcel(
     tracking_id: str,
     payload: CustomerCancelParcelRequest,
+    ctx: CustomerContext = Depends(get_current_customer_context),
     service: Optional[CustomerService] = Depends(get_customer_service),
 ) -> CustomerParcelDetailResponse:
     """
@@ -936,6 +979,15 @@ async def cancel_customer_parcel(
         try:
             parcel_db = await service.get_parcel(tracking_id)
             if parcel_db:
+                if ctx.user_key is not None and (
+                    ctx.customer_id is None
+                    or parcel_db.sender_id != ctx.customer_id
+                    or parcel_db.merchant_id is not None
+                ):
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail=f"Parcel with tracking ID {tracking_id} not found",
+                    )
                 st = parcel_db.status.value if hasattr(parcel_db.status, "value") else str(parcel_db.status)
                 if st != "pending":
                     raise HTTPException(
@@ -943,13 +995,19 @@ async def cancel_customer_parcel(
                         detail=f"Cannot cancel parcel with status '{st}'. Only pending deliveries can be cancelled.",
                     )
                 await service.cancel_parcel(tracking_id)
-                return await get_customer_parcel_detail(tracking_id, service)
+                return await get_customer_parcel_detail(tracking_id, ctx, service)
         except HTTPException:
             raise
         except Exception:
             pass
 
-    parcel = next((p for p in _MOCK_CUSTOMER_PARCELS if p["tracking_id"].upper() == tracking_id.strip().upper()), None)
+    parcel = next(
+        (
+            p for p in _MOCK_CUSTOMER_PARCELS
+            if p["tracking_id"].upper() == tracking_id.strip().upper() and _parcel_belongs_to_context(p, ctx)
+        ),
+        None,
+    )
     if not parcel:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -974,13 +1032,14 @@ async def cancel_customer_parcel(
     reason = payload.reason or "Cancelled by user"
     parcel.setdefault("notes", []).append(f"Cancellation reason: {reason}")
 
-    return await get_customer_parcel_detail(tracking_id, service)
+    return await get_customer_parcel_detail(tracking_id, ctx, service)
 
 
 @router.patch("/customer/parcels/{tracking_id}/status", response_model=CustomerParcelDetailResponse, tags=["Customer Dashboard"])
 async def update_customer_parcel_status(
     tracking_id: str,
     payload: CustomerParcelStatusUpdateRequest,
+    ctx: CustomerContext = Depends(get_current_customer_context),
     service: Optional[CustomerService] = Depends(get_customer_service),
 ) -> CustomerParcelDetailResponse:
     """
@@ -1009,6 +1068,15 @@ async def update_customer_parcel_status(
         try:
             parcel_db = await service.get_parcel(clean_id)
             if parcel_db:
+                if ctx.user_key is not None and (
+                    ctx.customer_id is None
+                    or parcel_db.sender_id != ctx.customer_id
+                    or parcel_db.merchant_id is not None
+                ):
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail=f"Parcel with tracking ID {tracking_id} not found",
+                    )
                 from app.modules.parcels.models import ParcelStatus
                 if new_status in ParcelStatus._value2member_map_:
                     parcel_db.status = ParcelStatus(new_status)
@@ -1018,13 +1086,21 @@ async def update_customer_parcel_status(
                         parcel_db.delivery_passcode_verified = True
                     await service.repository.session.commit()
                     await service.repository.session.refresh(parcel_db)
-                    return await get_customer_parcel_detail(clean_id, service)
+                    return await get_customer_parcel_detail(clean_id, ctx, service)
+        except HTTPException:
+            raise
         except Exception:
             pass
 
     # 2. Update in-memory customer parcels
-    parcel = next((p for p in _MOCK_CUSTOMER_PARCELS if p["tracking_id"].upper() == clean_id.upper()), None)
-    if not parcel and clean_id.upper() == "NXD-CUS-101":
+    parcel = next(
+        (
+            p for p in _MOCK_CUSTOMER_PARCELS
+            if p["tracking_id"].upper() == clean_id.upper() and _parcel_belongs_to_context(p, ctx)
+        ),
+        None,
+    )
+    if not parcel and ctx.user_key is None and clean_id.upper() == "NXD-CUS-101":
         parcel = _FIXTURE_NXD_CUS_101
 
     if parcel:
@@ -1040,25 +1116,26 @@ async def update_customer_parcel_status(
         })
         if payload.note:
             parcel.setdefault("notes", []).append(payload.note)
-        return await get_customer_parcel_detail(clean_id, service)
+        return await get_customer_parcel_detail(clean_id, ctx, service)
 
     # 3. Check Courier in-memory parcels (cross-role)
-    try:
-        from app.modules.couriers.routes import _MOCK_PARCELS as _COURIER_MOCK_PARCELS
-        courier_p = next((p for p in _COURIER_MOCK_PARCELS if p["tracking_id"].upper() == clean_id.upper()), None)
-        if courier_p:
-            courier_p["status"] = new_status
-            courier_p.setdefault("timeline", []).append({
-                "status": new_status,
-                "label": label,
-                "occurred_at": now_iso,
-                "location": location,
-            })
-            if payload.note:
-                courier_p.setdefault("notes", []).append(payload.note)
-            return await get_customer_parcel_detail(clean_id, service)
-    except Exception:
-        pass
+    if ctx.user_key is None:
+        try:
+            from app.modules.couriers.routes import _MOCK_PARCELS as _COURIER_MOCK_PARCELS
+            courier_p = next((p for p in _COURIER_MOCK_PARCELS if p["tracking_id"].upper() == clean_id.upper()), None)
+            if courier_p:
+                courier_p["status"] = new_status
+                courier_p.setdefault("timeline", []).append({
+                    "status": new_status,
+                    "label": label,
+                    "occurred_at": now_iso,
+                    "location": location,
+                })
+                if payload.note:
+                    courier_p.setdefault("notes", []).append(payload.note)
+                return await get_customer_parcel_detail(clean_id, ctx, service)
+        except Exception:
+            pass
 
     raise HTTPException(
         status_code=status.HTTP_404_NOT_FOUND,
@@ -1079,9 +1156,9 @@ async def create_customer_parcel(
     now = datetime.now(timezone(timedelta(hours=5, minutes=30))).isoformat()
     fee = payload.fee or 350.0
     passcode = payload.delivery_passcode or f"{random.randint(100000, 999999)}"
-    sender_name = ctx.full_name or _MOCK_CUSTOMER_ME["full_name"]
-    pickup_addr = payload.pickup_address or ctx.default_address or _MOCK_CUSTOMER_ME["default_address"]
-    pickup_city = payload.pickup_city or ctx.city or _MOCK_CUSTOMER_ME["city"]
+    sender_name = (ctx.full_name or "Customer") if ctx.user_key else (ctx.full_name or _MOCK_CUSTOMER_ME["full_name"])
+    pickup_addr = payload.pickup_address or ((ctx.default_address or "") if ctx.user_key else _MOCK_CUSTOMER_ME["default_address"])
+    pickup_city = payload.pickup_city or ((ctx.city or "") if ctx.user_key else _MOCK_CUSTOMER_ME["city"])
 
     if service is not None and ctx.customer_id is not None:
         try:
@@ -1089,44 +1166,45 @@ async def create_customer_parcel(
             if created_db:
                 # Automatically save both used addresses in DB if not already present
                 try:
-                    existing_db_addrs = await service.list_addresses(customer_id=ctx.customer_id)
-                    has_pickup_db = any(
-                        a.address_type == "pickup" and a.address.strip().lower() == pickup_addr.strip().lower()
-                        for a in existing_db_addrs
-                    )
-                    if not has_pickup_db and pickup_addr:
-                        await service.create_address(
-                            CustomerAddressCreate(
-                                address_type="pickup",
-                                label="Home",
-                                address=pickup_addr,
-                                city=pickup_city,
-                                postal_code=ctx.postal_code or "00100",
-                                contact_name=sender_name,
-                                phone=ctx.phone or "",
-                                is_default=(len(existing_db_addrs) == 0),
-                            ),
-                            customer_id=ctx.customer_id,
+                    async with service.repository.session.begin_nested():
+                        existing_db_addrs = await service.list_addresses(customer_id=ctx.customer_id)
+                        has_pickup_db = any(
+                            a.address_type == "pickup" and a.address.strip().lower() == pickup_addr.strip().lower()
+                            for a in existing_db_addrs
                         )
+                        if not has_pickup_db and pickup_addr:
+                            await service.create_address(
+                                CustomerAddressCreate(
+                                    address_type="pickup",
+                                    label="Home",
+                                    address=pickup_addr,
+                                    city=pickup_city,
+                                    postal_code=ctx.postal_code or "00100",
+                                    contact_name=sender_name,
+                                    phone=ctx.phone or "",
+                                    is_default=(len(existing_db_addrs) == 0),
+                                ),
+                                customer_id=ctx.customer_id,
+                            )
 
-                    has_dropoff_db = any(
-                        a.address_type == "dropoff" and a.address.strip().lower() == payload.delivery_address.strip().lower()
-                        for a in existing_db_addrs
-                    )
-                    if not has_dropoff_db and payload.delivery_address:
-                        await service.create_address(
-                            CustomerAddressCreate(
-                                address_type="dropoff",
-                                label="Client",
-                                address=payload.delivery_address,
-                                city=payload.delivery_city,
-                                postal_code="00100",
-                                contact_name=payload.recipient_name,
-                                phone=payload.recipient_phone,
-                                is_default=False,
-                            ),
-                            customer_id=ctx.customer_id,
+                        has_dropoff_db = any(
+                            a.address_type == "dropoff" and a.address.strip().lower() == payload.delivery_address.strip().lower()
+                            for a in existing_db_addrs
                         )
+                        if not has_dropoff_db and payload.delivery_address:
+                            await service.create_address(
+                                CustomerAddressCreate(
+                                    address_type="dropoff",
+                                    label="Client",
+                                    address=payload.delivery_address,
+                                    city=payload.delivery_city,
+                                    postal_code="00100",
+                                    contact_name=payload.recipient_name,
+                                    phone=payload.recipient_phone,
+                                    is_default=False,
+                                ),
+                                customer_id=ctx.customer_id,
+                            )
                 except Exception:
                     pass
 
@@ -1162,9 +1240,10 @@ async def create_customer_parcel(
                         }
                     ],
                 })
-                return await get_customer_parcel_detail(created_db.tracking_number, service)
-        except Exception:
-            pass
+                return await get_customer_parcel_detail(created_db.tracking_number, ctx, service)
+        except Exception as exc:
+            logger.warning("DB parcel creation failed for customer %s: %s", ctx.customer_id, exc)
+            await service.repository.session.rollback()
 
     # In-memory fallback parcel and auto-save used addresses
     user_key = ctx.user_key
@@ -1264,7 +1343,7 @@ async def create_customer_parcel(
         ],
     }
     _MOCK_CUSTOMER_PARCELS.append(new_parcel)
-    return await get_customer_parcel_detail(tracking_id, service)
+    return await get_customer_parcel_detail(tracking_id, ctx, service)
 
 
 # ── Customer Address Endpoints ─────────────────────────────────────
