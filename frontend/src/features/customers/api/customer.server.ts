@@ -132,6 +132,30 @@ export const getCustomerProfile = cache(async (): Promise<CustomerMeDTO> => {
 });
 
 /**
+ * Server-only Authorization header helper for forwarding the authenticated
+ * customer's Supabase JWT from Next.js Server Components & Server Actions.
+ */
+export const getCustomerAuthHeaders = cache(async (): Promise<HeadersInit | undefined> => {
+  try {
+    const serverClient = await createSupabaseServerClient();
+    const {
+      data: { user },
+    } = await serverClient.auth.getUser();
+    if (!user) return undefined;
+
+    const {
+      data: { session },
+    } = await serverClient.auth.getSession();
+    if (session?.access_token) {
+      return { Authorization: `Bearer ${session.access_token}` };
+    }
+  } catch {
+    // Outside Next.js request scope (e.g. unit tests) or no active session
+  }
+  return undefined;
+});
+
+/**
  * Server-only customer saved addresses fetcher.
  * Attaches the authenticated customer's session token to query their real addresses.
  */

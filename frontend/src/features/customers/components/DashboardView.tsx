@@ -9,6 +9,7 @@ import type {
 } from "../types";
 import type { NavIconName, DonutSegment } from "@/lib/dashboard/types";
 import { useCustomerParcels } from "../hooks/useCustomerParcels";
+import { setActiveCustomerUserKey } from "../api/customer.mock";
 import {
   WelcomeHeader,
   PromoBanner,
@@ -53,6 +54,12 @@ export function CustomerDashboardView({
       setCurrentGreeting("Good evening,");
     }
   }, []);
+
+  useEffect(() => {
+    if (userProfile?.email) {
+      setActiveCustomerUserKey(userProfile.email);
+    }
+  }, [userProfile?.email]);
 
   // State: active table filter (driven by KPI cards or table pills)
   const [activeFilter, setActiveFilter] = useState<CustomerTableFilter>("all");

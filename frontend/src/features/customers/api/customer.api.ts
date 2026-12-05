@@ -262,11 +262,18 @@ export async function deleteCustomerProfile(): Promise<void> {
 /**
  * Get customer dashboard summary with totals, KPIs, and weekly deliveries/orders.
  */
-export async function getCustomerDashboardSummary(): Promise<CustomerDashboardSummaryDTO> {
+export async function getCustomerDashboardSummary(
+  requestOptions?: RequestInit
+): Promise<CustomerDashboardSummaryDTO> {
   try {
-    return await apiClient.get<CustomerDashboardSummaryDTO>(
-      "/customers/customer/dashboard/summary"
-    );
+    return requestOptions
+      ? await apiClient.get<CustomerDashboardSummaryDTO>(
+          "/customers/customer/dashboard/summary",
+          requestOptions
+        )
+      : await apiClient.get<CustomerDashboardSummaryDTO>(
+          "/customers/customer/dashboard/summary"
+        );
   } catch (err) {
     console.warn("[CustomerAPI] Backend unreachable, falling back to mock summary:", err);
     return getMockDashboardSummary();
@@ -284,7 +291,8 @@ export interface GetCustomerParcelsParams {
  */
 export async function getCustomerParcels(
   params?: GetCustomerParcelsParams,
-  allowMockFallback = true
+  allowMockFallback = true,
+  requestOptions?: RequestInit
 ): Promise<CustomerParcelListDTO> {
   const searchParams = new URLSearchParams();
   if (params?.status && params.status !== "all") {
@@ -298,10 +306,11 @@ export async function getCustomerParcels(
   }
 
   const query = searchParams.toString();
+  const endpoint = `/customers/customer/parcels${query ? `?${query}` : ""}`;
   try {
-    return await apiClient.get<CustomerParcelListDTO>(
-      `/customers/customer/parcels${query ? `?${query}` : ""}`
-    );
+    return requestOptions
+      ? await apiClient.get<CustomerParcelListDTO>(endpoint, requestOptions)
+      : await apiClient.get<CustomerParcelListDTO>(endpoint);
   } catch (err) {
     if (!allowMockFallback) throw err;
     console.warn("[CustomerAPI] Backend unreachable, falling back to mock parcels list:", err);
@@ -314,12 +323,14 @@ export async function getCustomerParcels(
  */
 export async function getCustomerParcelDetail(
   trackingId: string,
-  allowMockFallback = true
+  allowMockFallback = true,
+  requestOptions?: RequestInit
 ): Promise<CustomerParcelDetailDTO> {
+  const endpoint = `/customers/customer/parcels/${encodeURIComponent(trackingId)}`;
   try {
-    return await apiClient.get<CustomerParcelDetailDTO>(
-      `/customers/customer/parcels/${encodeURIComponent(trackingId)}`
-    );
+    return requestOptions
+      ? await apiClient.get<CustomerParcelDetailDTO>(endpoint, requestOptions)
+      : await apiClient.get<CustomerParcelDetailDTO>(endpoint);
   } catch (err) {
     if (!allowMockFallback) throw err;
     console.warn(`[CustomerAPI] Backend unreachable, falling back to mock parcel detail for ${trackingId}:`, err);
@@ -333,13 +344,14 @@ export async function getCustomerParcelDetail(
 export async function cancelCustomerParcel(
   trackingId: string,
   payload: CustomerCancelParcelRequestDTO = {},
-  allowMockFallback = true
+  allowMockFallback = true,
+  requestOptions?: RequestInit
 ): Promise<CustomerParcelDetailDTO> {
+  const endpoint = `/customers/customer/parcels/${encodeURIComponent(trackingId)}/cancel`;
   try {
-    return await apiClient.post<CustomerParcelDetailDTO>(
-      `/customers/customer/parcels/${encodeURIComponent(trackingId)}/cancel`,
-      payload
-    );
+    return requestOptions
+      ? await apiClient.post<CustomerParcelDetailDTO>(endpoint, payload, requestOptions)
+      : await apiClient.post<CustomerParcelDetailDTO>(endpoint, payload);
   } catch (err) {
     if (!allowMockFallback) throw err;
     console.warn(`[CustomerAPI] Backend unreachable, falling back to mock cancellation for ${trackingId}:`, err);

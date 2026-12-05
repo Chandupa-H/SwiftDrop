@@ -40,6 +40,9 @@ class CustomerService:
     async def get_profile(self, user_id: int = 1) -> Optional[Dict[str, Any]]:
         return await self.repository.get_customer_profile(user_id)
 
+    async def get_profile_by_customer_id(self, customer_id: int) -> Optional[Dict[str, Any]]:
+        return await self.repository.get_customer_profile_by_customer_id(customer_id)
+
     async def update_profile(
         self,
         user_id: int = 1,
@@ -93,6 +96,7 @@ class CustomerService:
             recipient_phone=payload.recipient_phone,
             delivery_address=payload.delivery_address,
             delivery_city=payload.delivery_city,
+            pickup_address=payload.pickup_address,
             weight_kg=payload.weight_kg,
             dimensions=payload.dimensions or "20 x 15 x 10 cm",
             status=ParcelStatus.PENDING,
