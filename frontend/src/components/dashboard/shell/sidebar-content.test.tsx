@@ -32,7 +32,7 @@ describe("SidebarContent", () => {
   it("renders the navigation and logout without a sidebar promo", () => {
     render(<SidebarContent config={courierDashboardConfig} />);
 
-    expect(screen.getByText("NexDrop")).toBeInTheDocument();
+    expect(screen.getByText("SwiftDrop")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Log out" })).toBeInTheDocument();
     expect(screen.getByText("Overview")).toBeInTheDocument();
     expect(

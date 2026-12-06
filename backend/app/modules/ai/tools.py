@@ -110,6 +110,16 @@ def get_city_distance_km(city: str) -> float:
     return 75.0  # Default regional distance estimate if not explicitly listed
 
 
+def _mask_phone(phone: Optional[str]) -> Optional[str]:
+    """Privacy guardrail: mask middle digits of recipient phone numbers."""
+    if not phone:
+        return None
+    digits = re.sub(r"\D", "", phone)
+    if len(digits) < 6:
+        return "***"
+    return f"{phone[:6]} *** {digits[-4:]}"
+
+
 async def track_parcel_tool(tracking_number: str, session: Optional[AsyncSession] = None) -> Dict[str, Any]:
     """
     Look up the real-time shipping status, timeline events, and delivery details of a parcel by tracking ID.
@@ -163,6 +173,8 @@ async def track_parcel_tool(tracking_number: str, session: Optional[AsyncSession
     # 2. Check fallback mock records
     if clean_id in FALLBACK_PARCELS:
         data = FALLBACK_PARCELS[clean_id].copy()
+        if "recipient_phone" in data:
+            data["recipient_phone"] = _mask_phone(data["recipient_phone"])
         data["found"] = True
         data["source"] = "mock_system"
         return data
@@ -178,7 +190,7 @@ async def track_parcel_tool(tracking_number: str, session: Optional[AsyncSession
             "delivery_address": "Western Province Hub",
             "delivery_city": "Colombo",
             "weight_kg": 1.5,
-            "courier_name": "NexDrop Express Fleet",
+            "courier_name": "SwiftDrop Express Fleet",
             "estimated_delivery": "Within 24 hours",
             "current_location": "En route between transit hubs",
             "timeline": [

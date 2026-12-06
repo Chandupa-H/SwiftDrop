@@ -23,7 +23,7 @@ export function OnboardingRoleSelector() {
           Account Setup Required
         </div>
         <h2 className="text-2xl sm:text-3xl font-extrabold text-[#064E3B] tracking-tight">
-          How will you be using NexDrop?
+          How will you be using SwiftDrop?
         </h2>
         <p className="text-sm sm:text-base text-[#1F2937]/70 mt-1 max-w-2xl">
           Choose your account type to configure your workspace. Whether you are sending personal packages or scaling an e-commerce business, we have got you covered.
