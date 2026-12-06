@@ -29,7 +29,7 @@ const INITIAL_MESSAGE: Message = {
   id: "init-1",
   role: "assistant",
   content:
-    "Hello! I'm your **NexDrop AI Delivery Assistant**.\n\nI can track live parcels or calculate instant shipping estimates for any destination in Sri Lanka. How can I help you today?",
+    "Hello! I'm your **SwiftDrop AI Delivery Assistant**.\n\nI can track live parcels or calculate instant shipping estimates for any destination in Sri Lanka. How can I help you today?",
   timestamp: "Just now",
 };
 
@@ -152,7 +152,7 @@ export function DeliveryAssistantWidget() {
             type="button"
             onClick={() => setIsOpen(true)}
             className="group flex items-center gap-2.5 rounded-full bg-[#064E3B] px-4 py-3 text-white shadow-xl transition-all duration-300 hover:scale-105 hover:bg-[#065F46] focus:outline-none focus:ring-4 focus:ring-emerald-400/40"
-            aria-label="Open NexDrop AI Delivery Assistant"
+            aria-label="Open SwiftDrop AI Delivery Assistant"
           >
             <div className="relative flex h-8 w-8 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-300">
               <Sparkles className="h-4 w-4 animate-pulse" />
@@ -179,7 +179,7 @@ export function DeliveryAssistantWidget() {
                 <Bot className="h-5 w-5 text-emerald-300" />
               </div>
               <div>
-                <h3 className="text-sm font-semibold tracking-wide">NexDrop Assistant</h3>
+                <h3 className="text-sm font-semibold tracking-wide">SwiftDrop Assistant</h3>
                 <div className="flex items-center gap-1.5 text-xs text-emerald-200">
                   <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
                   <span>Powered by Generative AI & MCP</span>

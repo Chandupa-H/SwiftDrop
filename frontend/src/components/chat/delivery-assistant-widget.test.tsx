@@ -14,14 +14,14 @@ describe("DeliveryAssistantWidget", () => {
     render(<DeliveryAssistantWidget />);
     
     // Check floating toggle button exists
-    const openBtn = screen.getByLabelText("Open NexDrop AI Delivery Assistant");
+    const openBtn = screen.getByLabelText("Open SwiftDrop AI Delivery Assistant");
     expect(openBtn).toBeInTheDocument();
 
     // Click to open
     fireEvent.click(openBtn);
 
     // Chat window should now be visible
-    expect(screen.getByText("NexDrop Assistant")).toBeInTheDocument();
+    expect(screen.getByText("SwiftDrop Assistant")).toBeInTheDocument();
     expect(screen.getByPlaceholderText(/Ask where your parcel is/i)).toBeInTheDocument();
   });
 
@@ -40,7 +40,7 @@ describe("DeliveryAssistantWidget", () => {
     });
 
     render(<DeliveryAssistantWidget />);
-    fireEvent.click(screen.getByLabelText("Open NexDrop AI Delivery Assistant"));
+    fireEvent.click(screen.getByLabelText("Open SwiftDrop AI Delivery Assistant"));
 
     const input = screen.getByPlaceholderText(/Ask where your parcel is/i);
     fireEvent.change(input, { target: { value: "Where is my parcel NXD001225?" } });
